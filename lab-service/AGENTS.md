@@ -1440,8 +1440,9 @@ docker compose exec lab wget -qO- http://localhost:3000/api/lab/health   # вн�
 - Задеплоено 2026-12-01 15:51 MSK скриптом `scripts/lab_deploy.sh` (EXIT=0):
   md5 четырёх файлов совпал на обеих сторонах, health `{"status":"ok"}`,
   `sync/pull` без ключа `401`, `/docs/` 200, в бинаре есть новые строки
-  (`project bound after completion`, `досылаем event=`). Версия плагина не
-  поднималась — TS не менялся.
+  (`project bound after completion`, `досылаем event=`). Коммит `da6762e`
+  (ветка `backend`, запушен). Версия плагина не поднималась — TS не менялся,
+  самораздача остаётся на 1.1.8.
 
 ### 2026-11-19 — заявки с почты снова забираются: только LPITrack + курсор UID
 
