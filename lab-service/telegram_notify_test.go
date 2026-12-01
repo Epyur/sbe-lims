@@ -262,6 +262,33 @@ func TestLiveOutboxStatus(t *testing.T) {
 	}
 }
 
+// Живая жалоба 2026-12-01: заявку создали без проекта, потом привязали проект
+// с правилом Telegram — сообщения не было. Решение «досылать или нет» должно
+// быть в одном месте и проверяться таблицей, а не логикой в двух хендлерах.
+func TestTelegramEventOnProjectBind(t *testing.T) {
+	cases := []struct {
+		name       string
+		oldP, newP int64
+		status     string
+		wantEvent  string
+		wantReason string
+	}{
+		{"проект появился у новой заявки", 0, 24, "new", "created", ""},
+		{"проект сменился на другой", 23, 24, "processing", "created", ""},
+		{"проект тот же — правка не про проект", 24, 24, "new", "", ""},
+		{"проект снят", 24, 0, "new", "", ""},
+		{"проекта не было и нет", 0, 0, "new", "", ""},
+		{"привязка к закрытой заявке", 0, 24, "completed", "", telegramSkipClosed},
+	}
+	for _, c := range cases {
+		event, reason := telegramEventOnProjectBind(c.oldP, c.newP, c.status)
+		if event != c.wantEvent || reason != c.wantReason {
+			t.Fatalf("%s: got event=%q reason=%q, want event=%q reason=%q",
+				c.name, event, reason, c.wantEvent, c.wantReason)
+		}
+	}
+}
+
 func TestTelegramNotifyAttemptsCap(t *testing.T) {
 	if got := nextAttemptStatus(0); got != "pending" {
 		t.Fatalf("first failure must stay pending, got %q", got)

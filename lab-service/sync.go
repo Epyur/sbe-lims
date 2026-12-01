@@ -396,6 +396,16 @@ WHERE id = $1 AND updated_at < $12`,
 		return false, err
 	}
 
+	// Офлайн-правка заявки — основной путь клиента sbe-requests (sync/push), и
+	// именно им привязывают проект к уже созданной заявке. Решение — общее для
+	// обоих путей, см. telegramEventOnProjectBind (telegram_notify.go).
+	statusAfter := p.Status
+	if statusAfter == "" {
+		statusAfter = existing.Status
+	}
+	go s.triggerTelegramProjectBind(context.WithoutCancel(ctx), p.ID,
+		existing.ProjectID, p.ProjectID, statusAfter)
+
 	// WP8 (2026-08-29): журнал изменений (см. audit_log.go) — офлайн-правка клиента,
 	// синхронизированная позже, тоже реальная смена статуса пользователем.
 	// logStatusChange сама не пишет строку, если p.Status == existing.Status.

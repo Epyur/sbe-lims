@@ -955,6 +955,14 @@ WHERE id = $1`, id, req.Title, req.Description, req.ObjectID, effProjectID, req.
 		return
 	}
 
+	// Привязка к проекту у ЖЕ СОЗДАННОЙ заявки (2026-12-01): «Создана» в момент
+	// создания уйти было некуда — проекта, а значит и правила Telegram, ещё не
+	// было. Решение, какое событие досылать, — telegramEventOnProjectBind.
+	// Вызывается всегда: функция сама решает, что менять проект на прежний или
+	// на пустой — это не повод что-то слать.
+	go s.triggerTelegramProjectBind(context.WithoutCancel(r.Context()), id,
+		existing.ProjectID, effProjectID, existing.Status)
+
 	full, err := s.loadRequest(r.Context(), id)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "db error"})

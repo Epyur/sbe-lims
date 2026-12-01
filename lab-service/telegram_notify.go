@@ -628,6 +628,48 @@ func (s *Server) triggerTelegramCompleted(ctx context.Context, requestID int64) 
 	s.triggerTelegramEvent(ctx, requestID, "completed")
 }
 
+// telegramEventOnProjectBind — что досылать, когда ПРАВКА заявки привязала её
+// к проекту (или перенесла в другой). Живой сценарий 2026-12-01: заявку
+// создали без проекта, увидели это и привязали проект, у которого настроено
+// правило Telegram — сообщения не было, потому что «Создана» триггерится только
+// в момент создания, а тогда проекта (значит и правила) ещё не существовало.
+//
+// Почему именно «Создана» и только она:
+//   - у «Создана» дедуп очереди вечный (одна строка на адрес), поэтому повторные
+//     правки проекта безопасны: канал, который об этой заявке уже уведомляли,
+//     второго сообщения не получит (вставка вернёт rows=0 и напишет это в лог);
+//   - «Выполнена» здесь не досылается намеренно: перед её вставкой
+//     supersedePreviousCompleted гасит прежние строки того же адреса, и перенос
+//     заявки между проектами с общим каналом дал бы второй «✅ Выполнена»;
+//   - закрытую заявку как новую не анонсируем — отказ виден в логе
+//     (telegramSkipClosed), чтобы «пропажа» снова не была молчаливой.
+func telegramEventOnProjectBind(oldProjectID, newProjectID int64, status string) (event, reason string) {
+	if newProjectID <= 0 || newProjectID == oldProjectID {
+		return "", ""
+	}
+	if status == "completed" {
+		return "", telegramSkipClosed
+	}
+	return "created", ""
+}
+
+// triggerTelegramProjectBind — общая точка входа для ОБОИХ путей правки заявки
+// (handleUpdateRequest в requests.go и pushUpdate в sync.go). Best-effort, как
+// остальные триггеры: вызывается в горутине, ошибки только логируются.
+func (s *Server) triggerTelegramProjectBind(ctx context.Context, requestID, oldProjectID, newProjectID int64, status string) {
+	event, reason := telegramEventOnProjectBind(oldProjectID, newProjectID, status)
+	if event == "" {
+		if reason != "" {
+			log.Printf("telegram notify: skip request %d event=none: %s (project %d -> %d, status=%s)",
+				requestID, reason, oldProjectID, newProjectID, status)
+		}
+		return
+	}
+	log.Printf("telegram notify: request %d: проект %d -> %d, досылаем event=%s",
+		requestID, oldProjectID, newProjectID, event)
+	s.triggerTelegramEvent(ctx, requestID, event)
+}
+
 // telegramSkip — причина, по которой событие не попало в очередь. Отдельный тип
 // и обязательный лог на КАЖДЫЙ путь (2026-11-06): раньше triggerTelegramEvent
 // молча выходил на четырёх проверках подряд, и пропажу уведомления по заявке
@@ -641,6 +683,9 @@ const (
 	telegramSkipEmptyChat  = "channel has empty chat_id"
 	telegramSkipSupersede  = "supersede previous completed failed"
 	telegramSkipInsertFail = "enqueue insert failed"
+	// telegramSkipClosed — привязка проекта к УЖЕ закрытой заявке: «Создана»
+	// для неё не досылается (см. telegramEventOnProjectBind).
+	telegramSkipClosed = "project bound after completion"
 )
 
 func (s *Server) triggerTelegramEvent(ctx context.Context, requestID int64, event string) {
