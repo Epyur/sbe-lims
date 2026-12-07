@@ -331,6 +331,15 @@ FROM sent_emails WHERE request_id = $1 ORDER BY id DESC`, requestID)
 
 // ---- SMTP-транспорт ----
 
+// smtpAuthEnabled — включать ли SMTP AUTH. LAB_SMTP_AUTH=0 выключает: локальный
+// exim объявляет AUTH (auth_advertise_hosts = *), а логин/пароль в контейнере —
+// учётка IMAP-ящика другого сервиса (lpitn@yandex.ru); попытка аутентификации
+// ими на нашем же сервере — отказ и неотправленное письмо. Значение не задано —
+// прежнее поведение (аутентифицируемся, если есть креды и сервер предлагает AUTH).
+func smtpAuthEnabled() bool {
+	return os.Getenv("LAB_SMTP_AUTH") != "0"
+}
+
 // sendMailWithAttachment — MIME multipart/mixed (текстовое тело + опциональное
 // бинарное вложение) поверх net/smtp. Тема письма кодируется по RFC 2047 (Q-encoding) —
 // кириллица в Subject без этого не гарантированно корректно отображается почтовыми
@@ -404,7 +413,11 @@ func sendMailWithAttachment(to, subject, body string, attachment *emailAttachmen
 			return err
 		}
 	}
-	if login != "" && password != "" {
+	// LAB_SMTP_AUTH=0 — не аутентифицироваться вовсе. Вынесено в функцию, чтобы
+	// решение проверялось тестом: локальный exim объявляет AUTH, а креды в
+	// контейнере — от IMAP-ящика другого сервиса (lpitn@yandex.ru).
+	authEnabled := smtpAuthEnabled()
+	if authEnabled && login != "" && password != "" {
 		if ok, _ := c.Extension("AUTH"); ok {
 			if err := c.Auth(smtp.PlainAuth("", login, password, host)); err != nil {
 				return err

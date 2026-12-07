@@ -118,3 +118,18 @@ func TestLegacyExternalKey(t *testing.T) {
 		t.Fatalf("empty external_id should stay empty, got %q", got)
 	}
 }
+
+func TestSMTPAuthEnabled(t *testing.T) {
+	t.Setenv("LAB_SMTP_AUTH", "0")
+	if smtpAuthEnabled() {
+		t.Fatal("LAB_SMTP_AUTH=0 must disable AUTH")
+	}
+	t.Setenv("LAB_SMTP_AUTH", "")
+	if !smtpAuthEnabled() {
+		t.Fatal("empty value must keep the previous behaviour (AUTH on)")
+	}
+	t.Setenv("LAB_SMTP_AUTH", "1")
+	if !smtpAuthEnabled() {
+		t.Fatal("LAB_SMTP_AUTH=1 must keep AUTH on")
+	}
+}

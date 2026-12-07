@@ -1389,6 +1389,65 @@ docker compose exec lab wget -qO- http://localhost:3000/api/lab/health   # вн�
 
 ## История
 
+### 2026-12-07 — исходящая почта лаборатории: `fire-lab@logic-team.pro` через локальный exim
+
+Решение владельца: письма лаборатории уходят с собственного ящика
+`fire-lab@logic-team.pro`. Через Яндекс это невозможно — чужой домен в
+`From` от чужого аккаунта это спуфинг.
+
+- **Транспорт** (compose `lab`): `LAB_SMTP_HOST=host.docker.internal`,
+  `LAB_SMTP_PORT=25`, `LAB_SMTP_FROM=fire-lab@logic-team.pro`,
+  `LAB_SMTP_SKIP_VERIFY=1` (у exim на 25 самоподписанный сертификат).
+  `LAB_LPITRACK_EMAIL` не менялся — это адресат служебных писем, не
+  отправитель. `LAB_MAIL_LOGIN/PASSWORD` остаются для IMAP.
+- **Найденный блокер:** `exim -bh` показал `250-AUTH PLAIN LOGIN CRAM-MD5`
+  (`auth_advertise_hosts = *`), а `sendMailWithAttachment` аутентифицируется,
+  если в контейнере есть логин/пароль — а там учётка IMAP другого сервиса
+  (`lpitn@yandex.ru`). Попытка AUTH на нашем же сервере — отказ и
+  неотправленное письмо.
+- **Правка кода:** `outbound_email.go` — `smtpAuthEnabled()`;
+  `LAB_SMTP_AUTH=0` отключает AUTH, не задано — прежнее поведение.
+  `outbound_email_test.go` — `TestSMTPAuthEnabled` (0 / пусто / 1).
+- **Проверено:** `go build ./...`, `go vet ./...`, `go test ./...` в
+  `golang:1.24-alpine` — `ok mailers/lab 1.076s`; `docker compose build lab` →
+  `sha256:4db336cf…`; `up -d --force-recreate --no-deps lab`; health
+  `{"status":"ok"}`; `printenv` — `host.docker.internal`, `25`,
+  `fire-lab@logic-team.pro`, `1`, `0`, `lpitn@yandex.ru`. Транспорт из
+  контейнера на той же сети (curl без AUTH): exim принял
+  `from <fire-lab@logic-team.pro>` и доставил `=> polishchuk@tn.ru
+  250 Ok`. Полная запись — `sbe_web_2/docs/2026-12-07-sbe-lab-mail-fire-lab.md`.
+- **Не проверено:** заголовки у получателя (spf/dkim/dmarc) и «не в спаме»;
+  первое реальное письмо через Go-код.
+- Бэкапы: `lab-service/outbound_email.go.bak-mail-20261207-2117`,
+  `…test.go.bak-…`, `docker-compose.yml.bak-mail-lab-20261207-2057`.
+  Откат — вернуть `LAB_SMTP_*` на Яндекс и пересоздать `lab` (код безвреден
+  при пустой `LAB_SMTP_AUTH`).
+
+### 2026-12-07 — развязка приёма (LAB_MAIL_*) и отправки (OUTBOUND_SMTP_*)
+
+`LAB_MAIL_LOGIN/PASSWORD` — это приём почты `lab-service`, их меняет
+администратор в настройках плагина ЛИМС (канал `app_env_pending` →
+`secret-applier.sh`). До правки их же использовали `auth-service`,
+`documents`, `offers` в compose (`SMTP_FROM/USER/PASS`): смена ящика приёма
+на `fire-lab@logic-team.pro` сломала бы вход в Обсидиан и коды бота КП.
+
+- В `.env` — `OUTBOUND_SMTP_LOGIN`/`OUTBOUND_SMTP_PASSWORD` (тот же
+  `lpitn@yandex.ru`, значения перенесены из `LAB_MAIL_*`); compose этих трёх
+  сервисов берёт их.
+- `LAB_LPITRACK_EMAIL` — своя переменная (`lpitn@yandex.ru`), а не
+  `${LAB_MAIL_LOGIN}`: адресат дубля в LPITrack не должен меняться вместе с
+  ящиком приёма.
+- **Проверено:** `LAB_MAIL_LOGIN=fire-lab@… docker compose config` — у
+  `auth/documents/offers` по-прежнему `lpitn@yandex.ru`, у `lab` — новый
+  логин; хэш `SMTP_PASS` в трёх контейнерах = `OUTBOUND_SMTP_PASSWORD`.
+  Контейнеры не пересоздавались: значения не изменились.
+- Бэкапы `.env.bak-decouple-20261207-2200`,
+  `docker-compose.yml.bak-decouple-20261207-2200`.
+- **Для приёма на fire-lab:** IMAP-сервер `logic-team.pro` (сертификат
+  Dovecot на 993 — SAN `logic-team.pro`, `mail.logic-team.pro` не пройдёт
+  проверку), порт 993 зашит; папка `LPITrack` создана, нужен фильтр в панели
+  (см. `sbe_web_2/docs/2026-12-07-sbe-lab-mail-fire-lab.md`).
+
 ### 2026-12-01 — привязка проекта к уже созданной заявке досылает «Создана»
 
 Живая жалоба: заявку создали без проекта, увидели это, привязали проект (в котором
