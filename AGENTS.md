@@ -196,8 +196,8 @@ lab_operator/lab_admin/владелец. Не трогали: эндпоинт �
 `registry_file_overrides` обновлён (`uploadedAt` `2026-12-09T21:30:36Z`),
 базовый `www/registry.json` и git-копия реестра — 1.1.9 (бэкап
 `www/registry.json.bak_release_lims_1.1.9`). `/registry.json` и все три файла
-по https совпали с локальной сборкой. Точки выпуска: `backend` `__BACKEND__`,
-`main` `__MAIN__`; реестр `sbe-apstore-registry` `__REGISTRY__`.
+по https совпали с локальной сборкой. Точки выпуска: `backend` `9ad7283`,
+`main` `eab3e1e`; реестр `sbe-apstore-registry` `527ab35`.
 
 ## 1.1.8 — подписи методов на доске не теряются (2026-11-25)
 
