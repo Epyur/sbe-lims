@@ -142,6 +142,45 @@ chart_configs/input_parameters), расширенный ЖЦ заявки (recei
 | GET | `/dashboard?period=` | viewer |
 | POST | `/instrument-buffer` | editor (2026-08-28, буфер данных приборов — не привязан к заявке/лабе, см. История) |
 
+## Таблицы оборудования и СИ в протоколе (2026-12-10, выложено)
+
+По запросу пользователя и реальному протоколу (№ 00 ск/и-2026, раздел 5) в протокол
+добавлены две таблицы: «Список оборудования» и «Список средств измерения». Спека —
+`sbe-lims/docs/superpowers/specs/2026-12-10-lims-equipment-si-protocol-tables-design.md`.
+
+- `main.go`: `equipment` += `serial_number`, `measurement_range`, `accuracy`
+  (идемпотентные `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`).
+- `lims_refs.go`: поля в `Equipment`, `equipmentColumnsSQL`, create/update.
+- `results.go`: `seriesValuesRow` += `EquipmentID`, `loadSeriesValuesWithSeriesNum`
+  читает `COALESCE(equipment_id, 0)`; комментарии `RichNode.Type`/`TableColumn.Kind`.
+- Новый `protocol_equipment.go`: `equipmentRow`, каталог полей, `methodMainEquipment`
+  (привязка `method_equipment.role='main'` + `equipment_id` серий),
+  `auxiliaryByMain`, `loadEffectiveCalibration`, `equipmentRowValues`,
+  `renderEquipmentTableHTML/Docx`. Строки собираются ОДИН РАЗ в `buildProtocol`
+  (не в `resolvePlaceholder` — иначе N+1), и только если в блоках есть
+  `equipment_table`/`si_table` (`blocksNeedEquipment`).
+- Калибровка: последняя запись `equipment_calibrations` для
+  `(equipment_id, method_id)` с `calibrated_at <= дата`; порядок
+  `(method_id = $2) DESC, calibrated_at DESC, id DESC`, допускается
+  `method_id IS NULL` — как в `calibration_curve.go`, иначе протокол и формула
+  берут разные записи. Дата — последняя `values.exp_date` серии →
+  `requests.exp_date` → `requests.created_at`; поддерживаются `YYYY-MM-DD` и `DD.MM.YYYY`.
+- `protocol.go`: `placeholderCtx` += `equipmentRows`/`siRows`/`calibrationLabels`;
+  ветки `equipment_table`/`si_table` в HTML и DOCX (DOCX с обязательным `w:tblGrid`).
+- `static/openapi.yaml`: схема `Equipment` приведена к реальным полям, добавлены
+  новые. Новых маршрутов нет.
+- Тесты: `protocol_equipment_test.go` — форматы дат, отбор curve-атрибутов,
+  строки оборудования/СИ, подписи колонок, HTML/DOCX, пустая таблица,
+  `blocksNeedEquipment`, приоритет даты.
+
+Проверено: `gofmt`, `go build`, `go vet`, `go test ./...` — чисто;
+`check_lab_openapi.mjs` — 90 маршрутов. **Задеплоено 2026-12-10**
+(`lab_deploy.sh`): контейнер `lab` пересобран и поднят, health `{"status":"ok"}`,
+миграция применилась (три новые колонки `equipment` подтверждены `\d equipment`),
+`/sync/pull` без ключа 401, `/docs/` 200, схема отдаётся, в бинаре есть
+`protocol equipment`/`si_table`. Перед миграцией — `pg_dump -t equipment` в
+`/root/lab_equipment_backup_20261210.dump`. Откат — `lab-service.bak` рядом.
+
 ## Полный сброс тестовых данных (2026-08-2x)
 
 По явному запросу пользователя: вся БД `lab` обнулена (все 22 таблицы —

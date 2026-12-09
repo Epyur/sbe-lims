@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Макет: таблицы оборудования и СИ в протоколе ЛИМС</title>
+<style>
+  :root {
+    --ink: #1d1d1f;
+    --muted: #6b6b70;
+    --line: #b9b9c0;
+    --soft: #f4f4f6;
+    --accent: #6b4eff;
+    --paper: #ffffff;
+    --bg: #ececef;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: "Segoe UI", Roboto, Arial, sans-serif;
+  }
+  .wrap { max-width: 1520px; margin: 0 auto; padding: 28px 20px 60px; }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  .lead { color: var(--muted); margin: 0 0 26px; line-height: 1.5; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 22px; align-items: start; }
+  @media (max-width: 1020px) { .layout { grid-template-columns: 1fr; } }
+
+  .paper {
+    background: var(--paper); padding: 38px 40px; border-radius: 4px;
+    box-shadow: 0 1px 3px rgba(0,0,0,.14), 0 10px 30px rgba(0,0,0,.06);
+    font-family: "Times New Roman", Georgia, serif; font-size: 14px; line-height: 1.4;
+    overflow-x: auto;
+  }
+  .doc-section { font-weight: 700; margin: 0 0 10px; font-size: 15px; }
+  .doc-caption { margin: 18px 0 8px; font-size: 14px; }
+  .doc-meta { color: var(--muted); font-family: "Segoe UI", Arial, sans-serif; font-size: 11px; margin: -2px 0 8px; }
+
+  table.doc { width: 100%; border-collapse: collapse; margin: 0 0 14px; table-layout: fixed; }
+  table.doc th, table.doc td { border: 1px solid #333; padding: 5px 6px; vertical-align: top; font-size: 12.5px; overflow-wrap: anywhere; }
+  table.doc th { font-weight: 700; text-align: center; background: #fff; }
+  table.doc td.c { text-align: center; }
+  table.doc tr.nums td { text-align: center; color: #444; font-size: 11.5px; padding: 2px 4px; }
+  table.doc td.num { text-align: center; color: #333; }
+  table.doc.calib { min-width: 940px; }
+  table.doc.calib th, table.doc.calib td { font-size: 10.5px; padding: 4px 4px; }
+  table.doc.calib th { line-height: 1.25; }
+  .hint { color: var(--muted); font-size: 11.5px; font-family: "Segoe UI", Arial, sans-serif; margin: -6px 0 18px; line-height: 1.45; }
+  .variant { display: none; }
+  .variant.show { display: block; }
+
+  /* right column */
+  .panel { background: var(--paper); border-radius: 6px; box-shadow: 0 1px 3px rgba(0,0,0,.14); padding: 16px; }
+  .panel h2 { font-size: 14px; margin: 0 0 4px; }
+  .panel .sub { color: var(--muted); font-size: 12px; margin: 0 0 14px; line-height: 1.45; }
+  .field { margin-bottom: 12px; }
+  .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .field select {
+    width: 100%; padding: 7px 8px; border: 1px solid var(--line); border-radius: 4px;
+    font: inherit; font-size: 13px; background: #fff;
+  }
+  .switch { display: flex; gap: 6px; margin-bottom: 14px; }
+  .switch button {
+    flex: 1; padding: 7px 6px; border: 1px solid var(--line); background: #fff;
+    border-radius: 4px; font: inherit; font-size: 11.5px; cursor: pointer;
+  }
+  .switch button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .grp { border: 1px solid var(--line); border-radius: 5px; overflow: hidden; margin-bottom: 12px; }
+  .grp-title { background: var(--soft); font-size: 12px; font-weight: 700; padding: 7px 9px; }
+  .row { display: flex; align-items: center; gap: 8px; padding: 6px 9px; border-top: 1px solid #e2e2e6; font-size: 12.5px; }
+  .row .drag { color: #a0a0a8; cursor: grab; user-select: none; }
+  .row .cap { flex: 1; min-width: 0; }
+  .row .rm { border: none; background: none; color: #a33; cursor: pointer; font-size: 13px; }
+  .row.muted { color: var(--muted); }
+  .add { width: 100%; padding: 7px; border: 1px dashed var(--line); background: #fff; border-radius: 4px; cursor: pointer; font: inherit; font-size: 12.5px; }
+  .note { font-size: 11.5px; color: var(--muted); line-height: 1.45; margin-top: 12px; }
+  .tag { display: inline-block; background: #efeaff; color: #4b32c3; border-radius: 3px; padding: 1px 5px; font-size: 10.5px; font-weight: 600; font-family: "Segoe UI", Arial, sans-serif; }
+  .tag.si { background: #e6f4ec; color: #1d6b3d; }
+  .tag.cal { background: #fff1dc; color: #8a5200; }
+
+  .legend { margin: 26px 0 0; padding: 16px 18px; background: #fffbe8; border: 1px solid #eadfae; border-radius: 6px; font-size: 13px; line-height: 1.55; }
+  .legend b { font-weight: 700; }
+  .legend ul { margin: 8px 0 0; padding-left: 20px; }
+  .legend code { font-family: Consolas, monospace; font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Макет: «Оборудование и калибровка» в протоколе ЛИМС</h1>
+  <p class="lead">Образец — протокол № 00 ск/и-2026, раздел 5. Слева документ, справа конфигуратор колонок. Кнопки в правой панели переключают вариант таблицы СИ.</p>
+
+  <div class="layout">
+    <div class="paper">
+      <p class="doc-section">5. Перечень оборудования и средств измерения, использованных при испытании</p>
+
+      <p class="doc-caption">Таблица 1. Список оборудования</p>
+      <table class="doc">
+        <thead>
+          <tr>
+            <th style="width:32px"></th>
+            <th>Наименование оборудования</th>
+            <th style="width:128px">Инвентарный номер</th>
+            <th style="width:112px">Заводской номер</th>
+            <th style="width:118px">Дата следующей аттестации</th>
+          </tr>
+          <tr class="nums"><td></td><td>1</td><td>2</td><td>3</td><td>4</td></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="num">1</td>
+            <td>Установка (печь) для испытаний на огнестойкость панелей, настилов, плит перекрытий, покрытий и подвесных потолков</td>
+            <td class="c">ИН/01/1/2/ПИВ</td>
+            <td class="c">20</td>
+            <td class="c">18.10.2027</td>
+          </tr>
+          <tr>
+            <td class="num">2</td>
+            <td>Шкаф сушильный электрический / ШС-80-01 МК СПУ</td>
+            <td class="c">ИН/10/9/ШС</td>
+            <td class="c">28407</td>
+            <td class="c">13.03.2027</td>
+          </tr>
+          <tr>
+            <td class="num">3</td>
+            <td>Приспособление для ватного тампона по п. 5.4.9 ГОСТ 30247.0-94 из проволочной рамки и ручки по п. 11.1 ГОСТ Р 53307-2009</td>
+            <td class="c">б/н</td>
+            <td class="c">б/н</td>
+            <td class="c">―</td>
+          </tr>
+          <tr>
+            <td class="num">4</td>
+            <td>Компактный цифровой фотоаппарат Digital Leans 48 Mp</td>
+            <td class="c">02-00000941</td>
+            <td class="c">б/н</td>
+            <td class="c">―</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div id="var-base" class="variant show">
+        <p class="doc-caption">Таблица 2. Список средств измерения <span style="font-family:'Segoe UI',Arial,sans-serif;font-size:11px;color:#6b6b70">— вариант «как в образце»</span></p>
+        <table class="doc">
+          <thead>
+            <tr>
+              <th style="width:30px"></th>
+              <th>Наименование и тип СИ</th>
+              <th style="width:110px">Инвентарный номер</th>
+              <th style="width:120px">Заводской номер</th>
+              <th style="width:118px">Диапазон измерений</th>
+              <th style="width:150px">Погрешность СИ / класс точности / цена деления</th>
+              <th style="width:96px">Дата очередной поверки</th>
+            </tr>
+            <tr class="nums"><td></td><td>1</td><td>2</td><td>3</td><td>4</td><td>5</td><td>6</td></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="num">1</td>
+              <td>Термоэлектрический преобразователь ДТПК125-0915.1250.1, Госреестр № 28476-16</td>
+              <td class="c">00-00000906</td>
+              <td class="c">91609240444173293</td>
+              <td class="c">0…+1100 °C</td>
+              <td class="c">Класс допуска 1,0</td>
+              <td class="c">19.04.2028</td>
+            </tr>
+            <tr>
+              <td class="num">2</td>
+              <td>Измеритель-регулятор ТРМ138-Р, Госреестр № 25941-03</td>
+              <td class="c">ИН/80/ИРТ3</td>
+              <td class="c">05850060402075452</td>
+              <td class="c">0–1200 °C</td>
+              <td class="c">Класс точности 0,5</td>
+              <td class="c">19.03.2027</td>
+            </tr>
+            <tr>
+              <td class="num">3</td>
+              <td>Секундомер электронный «Интеграл С-01», Госреестр № 44154-20</td>
+              <td class="c">ИН/10/9/СМ</td>
+              <td class="c">305155</td>
+              <td class="c">0 – 9 ч 59 мин 59,99 с</td>
+              <td class="c">±(9,6×10⁻⁶×T + 0,01) с</td>
+              <td class="c">19.05.2027</td>
+            </tr>
+            <tr>
+              <td class="num">4</td>
+              <td>Весы лабораторные электронные ЕТ-300, Госреестр 20555-00</td>
+              <td class="c">ИН/21/ВЭЛ</td>
+              <td class="c">0303581</td>
+              <td class="c">0–300 г</td>
+              <td class="c">Класс точности 2 (высокий)</td>
+              <td class="c">19.03.2027</td>
+            </tr>
+            <tr>
+              <td class="num">5</td>
+              <td>Термогигрометр автономный ИВА-6Н-Д, Госреестр № 82393-21</td>
+              <td class="c">00-000000989</td>
+              <td class="c">46513</td>
+              <td class="c">−20…+50 °C; 0–98 %; 700–1100 гПа</td>
+              <td class="c">±2 °C; ±3 %; ±2 гПа</td>
+              <td class="c">03.05.2027</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div id="var-calib" class="variant">
+        <p class="doc-caption">Таблица 2. Список средств измерения <span style="font-family:'Segoe UI',Arial,sans-serif;font-size:11px;color:#6b6b70">— с условиями калибровки</span></p>
+        <table class="doc calib">
+          <thead>
+            <tr>
+              <th style="width:24px"></th>
+              <th>Наименование и тип СИ</th>
+              <th style="width:78px">Инвентарный номер</th>
+              <th style="width:86px">Заводской номер</th>
+              <th style="width:78px">Диапазон измерений</th>
+              <th style="width:94px">Погрешность / класс / цена деления</th>
+              <th style="width:70px">Дата очередной поверки</th>
+              <th style="width:66px">Дата калибровки</th>
+              <th style="width:40px">T, °C</th>
+              <th style="width:46px">P, кПа</th>
+              <th style="width:36px">φ, %</th>
+              <th style="width:58px">Коэф. поправки</th>
+            </tr>
+            <tr class="nums"><td></td><td>1</td><td>2</td><td>3</td><td>4</td><td>5</td><td>6</td><td>7</td><td>8</td><td>9</td><td>10</td><td>11</td></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="num">1</td>
+              <td>Термоэлектрический преобразователь ДТПК125-0915.1250.1, Госреестр № 28476-16</td>
+              <td class="c">00-00000906</td>
+              <td class="c">91609240444173293</td>
+              <td class="c">0…+1100 °C</td>
+              <td class="c">Класс допуска 1,0</td>
+              <td class="c">19.04.2028</td>
+              <td class="c">28.08.2026</td>
+              <td class="c">22</td>
+              <td class="c">101,2</td>
+              <td class="c">56</td>
+              <td class="c">1,004</td>
+            </tr>
+            <tr>
+              <td class="num">2</td>
+              <td>Измеритель-регулятор ТРМ138-Р, Госреестр № 25941-03</td>
+              <td class="c">ИН/80/ИРТ3</td>
+              <td class="c">05850060402075452</td>
+              <td class="c">0–1200 °C</td>
+              <td class="c">Класс точности 0,5</td>
+              <td class="c">19.03.2027</td>
+              <td class="c">28.08.2026</td>
+              <td class="c">22</td>
+              <td class="c">101,2</td>
+              <td class="c">56</td>
+              <td class="c">0,998</td>
+            </tr>
+            <tr>
+              <td class="num">3</td>
+              <td>Секундомер электронный «Интеграл С-01», Госреестр № 44154-20</td>
+              <td class="c">ИН/10/9/СМ</td>
+              <td class="c">305155</td>
+              <td class="c">0 – 9 ч 59 мин 59,99 с</td>
+              <td class="c">±(9,6×10⁻⁶×T + 0,01) с</td>
+              <td class="c">19.05.2027</td>
+              <td class="c">28.08.2026</td>
+              <td class="c">22</td>
+              <td class="c">101,2</td>
+              <td class="c">56</td>
+              <td class="c">—</td>
+            </tr>
+            <tr>
+              <td class="num">4</td>
+              <td>Весы лабораторные электронные ЕТ-300, Госреестр 20555-00</td>
+              <td class="c">ИН/21/ВЭЛ</td>
+              <td class="c">0303581</td>
+              <td class="c">0–300 г</td>
+              <td class="c">Класс точности 2 (высокий)</td>
+              <td class="c">19.03.2027</td>
+              <td class="c">28.08.2026</td>
+              <td class="c">22</td>
+              <td class="c">101,2</td>
+              <td class="c">56</td>
+              <td class="c">1,000</td>
+            </tr>
+            <tr>
+              <td class="num">5</td>
+              <td>Термогигрометр автономный ИВА-6Н-Д, Госреестр № 82393-21</td>
+              <td class="c">00-000000989</td>
+              <td class="c">46513</td>
+              <td class="c">−20…+50 °C; 0–98 %; 700–1100 гПа</td>
+              <td class="c">±2 °C; ±3 %; ±2 гПа</td>
+              <td class="c">03.05.2027</td>
+              <td class="c">28.08.2026</td>
+              <td class="c">22</td>
+              <td class="c">101,2</td>
+              <td class="c">56</td>
+              <td class="c">—</td>
+            </tr>
+          </tbody>
+        </table>
+        <p class="hint">Колонки 7–11 — «условия калибровки». В образце их нет; включаются в конфигураторе и печатаются только если у приборов есть записи журнала калибровок. Вместо «Коэф. поправки» может быть любой атрибут калибровки метода.</p>
+      </div>
+    </div>
+
+    <aside class="panel">
+      <h2>Конфигуратор блока</h2>
+      <p class="sub">Так это будет выглядеть в конфигураторе метода. Один блок = одна таблица; тип таблицы выбирается здесь же.</p>
+
+      <div class="field">
+        <label>Таблица</label>
+        <select id="table-kind">
+          <option value="equipment">Список оборудования</option>
+          <option value="si">Список средств измерения</option>
+        </select>
+      </div>
+
+      <div class="switch">
+        <button id="btn-base" class="on">Как в образце</button>
+        <button id="btn-calib">+ условия калибровки</button>
+      </div>
+
+      <div id="cols-equipment" class="grp">
+        <div class="grp-title">Колонки таблицы оборудования</div>
+        <div class="row"><span class="drag">⠿</span><span class="cap">№ п/п</span><button class="rm">✖</button></div>
+        <div class="row"><span class="drag">⠿</span><span class="cap">Наименование оборудования</span><button class="rm">✖</button></div>
+        <div class="row"><span class="drag">⠿</span><span class="cap">Инвентарный номер</span><button class="rm">✖</button></div>
+        <div class="row"><span class="drag">⠿</span><span class="cap">Заводской номер</span><button class="rm">✖</button></div>
+        <div class="row"><span class="drag">⠿</span><span class="cap">Дата следующей аттестации</span><button class="rm">✖</button></div>
+      </div>
+
+      <div id="cols-si" class="grp" style="display:none">
+        <div class="grp-title">Колонки таблицы СИ</div>
+        <div class="row"><span class="drag">⠿</span><span class="cap">№ п/п</span><button class="rm">✖</button></div>
+        <div class="row"><span class="drag">⠿</span><span class="cap">Наименование и тип СИ</span><button class="rm">✖</button></div>
+        <div class="row"><span class="drag">⠿</span><span class="cap">Инвентарный номер</span><button class="rm">✖</button></div>
+        <div class="row"><span class="drag">⠿</span><span class="cap">Заводской номер</span><button class="rm">✖</button></div>
+        <div class="row"><span class="drag">⠿</span><span class="cap">Диапазон измерений</span><button class="rm">✖</button></div>
+        <div class="row"><span class="drag">⠿</span><span class="cap">Погрешность / класс / цена деления</span><button class="rm">✖</button></div>
+        <div class="row"><span class="drag">⠿</span><span class="cap">Дата очередной поверки</span><button class="rm">✖</button></div>
+        <div id="cols-calib" style="display:none">
+          <div class="row"><span class="drag">⠿</span><span class="cap">Дата калибровки</span><button class="rm">✖</button></div>
+          <div class="row"><span class="drag">⠿</span><span class="cap">Температура воздуха при калибровке, °C</span><button class="rm">✖</button></div>
+          <div class="row"><span class="drag">⠿</span><span class="cap">Атмосферное давление, кПа</span><button class="rm">✖</button></div>
+          <div class="row"><span class="drag">⠿</span><span class="cap">Влажность воздуха, %</span><button class="rm">✖</button></div>
+          <div class="row"><span class="drag">⠿</span><span class="cap">Результат калибровки</span><button class="rm">✖</button></div>
+          <div class="row"><span class="drag">⠿</span><span class="cap">Коэф. поправки (атрибут калибровки метода)</span><button class="rm">✖</button></div>
+        </div>
+      </div>
+
+      <button class="add">➕ Добавить колонку</button>
+
+      <div class="note">
+        В выпадающем списке «Добавить колонку» появится группа<br><br>
+        <span class="tag">Оборудование и калибровка</span><br><br>
+        <span class="tag">Оборудование</span> наименование · инвентарный № · заводской № · дата следующей аттестации · место · ответственный · статус<br><br>
+        <span class="tag si">Средство измерения</span> наименование и тип · Госреестр № · инвентарный № · заводской № · диапазон · погрешность / класс / цена деления · дата очередной поверки<br><br>
+        <span class="tag cal">Калибровка</span> дата · температура · давление · влажность · результат · атрибуты калибровки метода
+      </div>
+    </aside>
+  </div>
+
+  <div class="legend">
+    <b>Что видно из образца и как это закрыто в ЛИМС</b>
+    <ul>
+      <li><b>Заводской номер</b> — добавлено поле <code>serial_number</code>.</li>
+      <li><b>Инвентарный номер</b> — используется существующее поле «Код» (<code>code</code>), оно же на QR-этикетке.</li>
+      <li><b>Диапазон измерений</b> и <b>погрешность / класс точности / цена деления</b> — добавлены поля <code>measurement_range</code> и <code>accuracy</code>.</li>
+      <li><b>Госреестр №</b> — остаётся в наименовании, отдельного поля нет.</li>
+      <li><b>Разделение «оборудование / СИ»</b> — по <code>equipment.type</code>: <code>main</code> — таблица оборудования, <code>auxiliary</code> — таблица СИ.</li>
+      <li><b>Дата следующей аттестации / очередной поверки</b> — <code>verification_expiry_date</code>; если пусто, подставляется рассчитанная <code>next_calibration</code>.</li>
+    </ul>
+  </div>
+</div>
+
+<script>
+  const kind = document.getElementById('table-kind');
+  const btnBase = document.getElementById('btn-base');
+  const btnCalib = document.getElementById('btn-calib');
+  const varBase = document.getElementById('var-base');
+  const varCalib = document.getElementById('var-calib');
+
+  function applyCalib(show) {
+    varBase.classList.toggle('show', !show);
+    varCalib.classList.toggle('show', show);
+    btnBase.classList.toggle('on', !show);
+    btnCalib.classList.toggle('on', show);
+    document.getElementById('cols-calib').style.display = show ? '' : 'none';
+  }
+  btnBase.addEventListener('click', () => applyCalib(false));
+  btnCalib.addEventListener('click', () => applyCalib(true));
+
+  kind.addEventListener('change', () => {
+    const isEq = kind.value === 'equipment';
+    document.getElementById('cols-equipment').style.display = isEq ? '' : 'none';
+    document.getElementById('cols-si').style.display = isEq ? 'none' : '';
+  });
+
+  applyCalib(false);
+</script>
+</body>
+</html>

@@ -154,6 +154,51 @@ lab_operator/lab_admin/владелец. Не трогали: эндпоинт �
   `min_grade`/`max_grade` (не `worst_grade`/`best_grade`), агрегация правил
   классификации `none`/`avg`/`min`/`max` (не `best`/`worst`).
 
+## 1.1.9 — таблицы оборудования и СИ в протоколе (2026-12-10)
+
+Прямой запрос пользователя: «добавить возможность добавлять условия калибровки и
+атрибуты оборудования в конфигурацию протокола, в окне выбора атрибутов — отдельная
+группа "Оборудование и калибровка"». По приложенному реальному протоколу
+(№ 00 ск/и-2026, раздел 5) форма — **две таблицы**: «Список оборудования» и «Список
+средств измерения». Макет: `docs/mockups/2026-12-09-equipment-si-tables-mockup.html`,
+спека: `docs/superpowers/specs/2026-12-10-lims-equipment-si-protocol-tables-design.md`.
+
+Решения пользователя: только таблицы (инлайн-чипы не добавляем); «Инвентарный номер» —
+существующий `equipment.code`; разделение таблиц по `equipment.type` (`main` —
+оборудование, `auxiliary` — СИ); «Госреестр №» остаётся в наименовании; в справочник
+добавлены `serial_number`, `measurement_range`, `accuracy`.
+
+- Новые `RichNode.type`: `equipment_table`, `si_table`. Колонки — `TableColumn`
+  (`kind="sequential"` и `kind="equipment"`), подпись переопределяется `label`.
+- Конструктор — `renderEquipmentTableEditor` в `block-editor.ts`; кнопки
+  «➕ Таблица оборудования» / «➕ Таблица СИ»; в списке «Добавить колонку» —
+  `<optgroup label="Оборудование и калибровка">` с разделами
+  «Оборудование: …», «СИ: …», «Калибровка: …» (curve-атрибуты не предлагаются).
+  `BlockEditorDeps` получил `calibrationAttrs`, который передаёт `lims-view.ts`.
+- Строки строит сервер один раз в `buildProtocol` (`lab-service/protocol_equipment.go`):
+  основное оборудование метода (`method_equipment.role='main'`, по коду), `equipment_id`
+  серий дополняет список; затем привязанные вспомогательные (`equipment_links`); загрузка
+  только если в отфильтрованных блоках есть такая таблица (`blocksNeedEquipment`).
+  Калибровка — последняя запись `equipment_calibrations` с `calibrated_at <= дата
+  испытания`, с допуском `method_id IS NULL`; дата — последняя `values.exp_date` серии →
+  `requests.exp_date` → `requests.created_at` (не `now()`), форматы `YYYY-MM-DD` и `DD.MM.YYYY`.
+- `loadSeriesValuesWithSeriesNum` теперь отдаёт `equipment_id`.
+
+Проверено: `go build`/`go vet`/`go test ./...` — чисто; `npx tsc --noEmit` EXIT=0,
+`npm run build` OK; `node scripts/check_lab_openapi.mjs` — 90 маршрутов, схема сходится.
+
+**Выложено 2026-12-10**: `lab-service` собран и поднят (`lab_deploy.sh`), миграция
+применилась (`serial_number`/`measurement_range`/`accuracy` в `equipment`), health
+`{"status":"ok"}`, `/sync/pull` без ключа 401, `/docs/` 200, в бинаре есть
+`protocol equipment`/`si_table`. Бэкап оборудования перед миграцией —
+`/root/lab_equipment_backup_20261210.dump`. Самораздача: manifest sha256
+`09dc916b…`, main.js `c87fd0b7…`, styles.css `289f3118…` (стили не менялись);
+`registry_file_overrides` обновлён (`uploadedAt` `2026-12-09T21:30:36Z`),
+базовый `www/registry.json` и git-копия реестра — 1.1.9 (бэкап
+`www/registry.json.bak_release_lims_1.1.9`). `/registry.json` и все три файла
+по https совпали с локальной сборкой. Точки выпуска: `backend` `__BACKEND__`,
+`main` `__MAIN__`; реестр `sbe-apstore-registry` `__REGISTRY__`.
+
 ## 1.1.8 — подписи методов на доске не теряются (2026-11-25)
 
 **Заход 1** (по правилу ролей — закрыт центральным агентом). Живая жалоба: на

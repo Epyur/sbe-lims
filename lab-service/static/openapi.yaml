@@ -2231,20 +2231,38 @@ components:
       type: object
       properties:
         id: { type: integer, format: int64 }
+        code: { type: string, description: Код оборудования; он же инвентарный номер в протоколе и на QR-этикетке. }
         name: { type: string }
-        inventory_number: { type: string }
-        serial_number: { type: string }
-        lab_id: { type: integer, format: int64 }
-        calibration_due: { type: string, description: Срок следующей поверки. }
+        serial_number: { type: string, description: Заводской номер. }
+        measurement_range: { type: string, description: Диапазон измерений (для средств измерения). }
+        accuracy: { type: string, description: Погрешность / класс точности / цена деления (для средств измерения). }
+        location: { type: string }
+        responsible: { type: string }
+        status: { type: string }
+        type: { type: string, enum: [main, auxiliary] }
+        commissioned_at: { type: string, format: date }
+        service_life: { type: string }
+        verification_cert_number: { type: string }
+        verification_cert_date: { type: string, format: date }
+        verification_act_number: { type: string }
+        verification_act_date: { type: string, format: date }
+        verification_expiry_date: { type: string, format: date }
+        last_calibration: { type: string, format: date }
+        next_calibration: { type: string, format: date }
+        calibration_interval_months: { type: integer, nullable: true }
+        lab_id: { type: integer, format: int64, nullable: true }
 
     EquipmentInput:
       type: object
       properties:
+        code: { type: string }
         name: { type: string }
-        inventory_number: { type: string }
         serial_number: { type: string }
+        measurement_range: { type: string }
+        accuracy: { type: string }
+        location: { type: string }
+        responsible: { type: string }
         lab_id: { type: integer, format: int64 }
-        calibration_due: { type: string }
 
     MethodEquipmentLink:
       type: object

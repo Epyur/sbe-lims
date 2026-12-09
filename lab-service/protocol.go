@@ -88,6 +88,15 @@ type placeholderCtx struct {
 	// рендерится (ctx — указатель, общий на весь рендер метода).
 	headingNumbers map[string]int
 	currentBlockID string
+	// equipmentRows/siRows (2026-12-10) — готовые строки таблиц «Список
+	// оборудования» и «Список средств измерения» (protocol_equipment.go).
+	// Собираются ОДИН РАЗ в buildProtocol; рендер только читает (никаких
+	// запросов к БД на ячейку/плейсхолдер).
+	equipmentRows []equipmentRow
+	siRows        []equipmentRow
+	// calibrationLabels — подписи колонок «calibration.attr.<id>» из
+	// methods.calibration_attributes (человекочитаемые имена из конфигуратора).
+	calibrationLabels map[string]string
 }
 
 // showInKind — какой из флагов блока проверять для запрошенного вида вывода.
@@ -626,6 +635,10 @@ func renderNodeHTML(ctx *placeholderCtx, n RichNode) string {
 		return renderTableHTML(ctx, n.Columns)
 	case "static_table":
 		return renderStaticTableHTML(ctx, n.Rows)
+	case "equipment_table":
+		return renderEquipmentTableHTML(n.Columns, ctx.equipmentRows, false, ctx.calibrationLabels)
+	case "si_table":
+		return renderEquipmentTableHTML(n.Columns, ctx.siRows, true, ctx.calibrationLabels)
 	default: // "paragraph"
 		return fmt.Sprintf("<p%s>%s</p>", htmlAlignAttr(n.Align), renderInlineHTML(ctx, n.Children))
 	}
@@ -682,7 +695,7 @@ func protocolHTML(p *protocolData, kind string) string {
 	b.WriteString("<style>body{font-family:Segoe UI,Arial,sans-serif;font-size:14px;margin:24px}")
 	b.WriteString("h1{font-size:20px}h2{font-size:16px;margin-top:16px}h3{font-size:14px;margin-top:12px}h4{font-size:13px;margin:8px 0 4px}")
 	b.WriteString("table{border-collapse:collapse;margin:8px 0}")
-	b.WriteString("td,th{border:1px solid #999;padding:4px 8px;font-size:13px;text-align:center}th{background:#f0f0f0}</style></head><body>")
+	b.WriteString("td,th{border:1px solid #999;padding:4px 8px;font-size:13px;text-align:center}th{background:#f0f0f0}.left{text-align:left}</style></head><body>")
 	// Жёсткий заголовок (номер/наименование/объект/ЕКН/заказчик/статус/дата +
 	// "Метод: ...") убран (2026-08-27, прямое требование пользователя: "в
 	// протоколы/выписки/UI не должно ничего попадать, что не может быть
@@ -926,6 +939,10 @@ func renderNodeDocx(ctx *placeholderCtx, n RichNode) string {
 		return renderTableDocx(ctx, n.Columns)
 	case "static_table":
 		return renderStaticTableDocx(ctx, n.Rows)
+	case "equipment_table":
+		return renderEquipmentTableDocx(n.Columns, ctx.equipmentRows, false, ctx.calibrationLabels)
+	case "si_table":
+		return renderEquipmentTableDocx(n.Columns, ctx.siRows, true, ctx.calibrationLabels)
 	default: // "paragraph"
 		return `<w:p>` + docxAlignPPr(n.Align) + renderInlineDocxRuns(ctx, n.Children, 0) + `</w:p>`
 	}
@@ -1351,8 +1368,16 @@ JOIN methods m ON m.id = r.method_id WHERE r.id = $1 ORDER BY m.id`, requestID)
 		if cfgErr != nil {
 			cfg = &MethodConfig{}
 		}
-		targetIndicator, _ := s.loadTargetIndicator(ctx, requestID, m.id)
+		// Таблицы «Список оборудования»/«Список средств измерения» (2026-12-10) —
+		// строки собираются здесь один раз, рендер только читает ctx (см.
+		// protocol_equipment.go и спеку 2026-12-10-lims-equipment-si-protocol-tables-design.md).
 		blocks := filterBlocksForKind(cfg.Presentation.Blocks, kind)
+		var eqRows, siRows []equipmentRow
+		if blocksNeedEquipment(blocks) {
+			eqRows, siRows = s.buildProtocolEquipment(ctx, req, m.id, seriesRows, cfg)
+		}
+		_, calLabels := scalarCalibrationAttributes(cfg)
+		targetIndicator, _ := s.loadTargetIndicator(ctx, requestID, m.id)
 		pctx := &placeholderCtx{
 			req: req, objectName: objectName, objectChars: objectChars,
 			targetIndicator: targetIndicator, inventorName: inventorName, methodName: m.name,
@@ -1360,6 +1385,7 @@ JOIN methods m ON m.id = r.method_id WHERE r.id = $1 ORDER BY m.id`, requestID)
 			series:    series, seriesNums: seriesNums, stats: stats, agg: agg,
 			photoBefore: photoBefore, photoAfter: photoAfter,
 			headingNumbers: computeHeadingNumbers(blocks),
+			equipmentRows:  eqRows, siRows: siRows, calibrationLabels: calLabels,
 		}
 		p.Methods = append(p.Methods, protocolMethod{
 			MethodID:     m.id,

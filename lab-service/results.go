@@ -120,6 +120,10 @@ type TableColumn struct {
 	// № п/п"). Отдельный kind, а не просто другой Label у "series_no" — так
 	// нужный пресет виден в списке добавления колонки без необходимости
 	// вручную вводить текст подписи.
+	// "equipment" (2026-12-10) — колонка таблиц 「Список оборудования」/「Список
+	// средств измерения」: AttributeID — id поля каталога equipmentFieldDefs
+	// (protocol_equipment.go) либо "calibration.*". Строки таких таблиц — не
+	// серии, а единицы оборудования.
 	Kind        string `json:"kind,omitempty"`
 	AttributeID string `json:"attribute_id,omitempty"`
 	Label       string `json:"label,omitempty"`
@@ -131,7 +135,7 @@ type TableColumn struct {
 // строка → колонка → inline-содержимое ячейки, введённое пользователем вручную
 // (в отличие от Columns/"table" — данные серий, авто-заполняемые ячейки).
 type RichNode struct {
-	Type     string           `json:"type"`               // "paragraph" | "heading" | "bullet_list" | "table" | "static_table"
+	Type     string           `json:"type"`               // "paragraph" | "heading" | "bullet_list" | "table" | "static_table" | "equipment_table" | "si_table"
 	Level    int              `json:"level,omitempty"`    // heading: 2..4
 	Align    string           `json:"align,omitempty"`    // paragraph/heading: "" | "center" | "right" | "justify"
 	Children []InlineNode     `json:"children,omitempty"` // paragraph/heading
@@ -436,11 +440,15 @@ ORDER BY series_num`, requestID, methodID)
 type seriesValuesRow struct {
 	SeriesNum int
 	Values    map[string]any
+	// EquipmentID (2026-12-10) — на каком приборе выполнена ИМЕННО эта серия,
+	// нужно таблицам оборудования/СИ в протоколе (одна строка = один прибор;
+	// несколько серий могут идти на разных установках). 0 — не указано.
+	EquipmentID int64
 }
 
 func (s *Server) loadSeriesValuesWithSeriesNum(ctx context.Context, requestID, methodID int64) ([]seriesValuesRow, error) {
 	rows, err := s.pool.Query(ctx, `
-SELECT series_num, values FROM measurement_results
+SELECT series_num, values, COALESCE(equipment_id, 0) FROM measurement_results
 WHERE request_id = $1 AND method_id = $2 AND is_statistical_row = false
 ORDER BY series_num`, requestID, methodID)
 	if err != nil {
@@ -451,14 +459,15 @@ ORDER BY series_num`, requestID, methodID)
 	for rows.Next() {
 		var seriesNum int
 		var raw []byte
-		if err := rows.Scan(&seriesNum, &raw); err != nil {
+		var equipmentID int64
+		if err := rows.Scan(&seriesNum, &raw, &equipmentID); err != nil {
 			continue
 		}
 		m := map[string]any{}
 		if len(raw) > 0 && string(raw) != "{}" {
 			_ = json.Unmarshal(raw, &m)
 		}
-		out = append(out, seriesValuesRow{SeriesNum: seriesNum, Values: m})
+		out = append(out, seriesValuesRow{SeriesNum: seriesNum, Values: m, EquipmentID: equipmentID})
 	}
 	return out, rows.Err()
 }

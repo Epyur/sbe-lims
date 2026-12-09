@@ -614,6 +614,15 @@ func (s *Server) migrate(ctx context.Context) error {
 		// сервером при каждой новой записи equipment_calibrations, не задаются вручную.
 		`ALTER TABLE equipment ADD COLUMN IF NOT EXISTS commissioned_at DATE`,
 		`ALTER TABLE equipment ADD COLUMN IF NOT EXISTS service_life TEXT NOT NULL DEFAULT ''`,
+		// Справочные поля для таблиц протокола (2026-12-10, см.
+		// docs/superpowers/specs/2026-12-10-lims-equipment-si-protocol-tables-design.md):
+		// печатаются в «Списке оборудования» и «Списке средств измерения» реального
+		// протокола (заводской номер, диапазон измерений, погрешность/класс/цена
+		// деления). Отдельная колонка «Инвентарный номер» не заводится — используется
+		// существующий code (он же на QR-этикетке).
+		`ALTER TABLE equipment ADD COLUMN IF NOT EXISTS serial_number TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE equipment ADD COLUMN IF NOT EXISTS measurement_range TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE equipment ADD COLUMN IF NOT EXISTS accuracy TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE equipment ADD COLUMN IF NOT EXISTS verification_cert_number TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE equipment ADD COLUMN IF NOT EXISTS verification_cert_date DATE`,
 		`ALTER TABLE equipment ADD COLUMN IF NOT EXISTS verification_cert_file_key TEXT NOT NULL DEFAULT ''`,

@@ -330,9 +330,15 @@ func (s *Server) handleDeleteInventor(w http.ResponseWriter, r *http.Request) {
 // recomputeCalibrationDates. Файловые поля (*_file_url) — только для чтения, заполняются
 // отдельным multipart-эндпоинтом POST /equipment/{id}/scan.
 type Equipment struct {
-	ID                        int64  `json:"id"`
-	Code                      string `json:"code"`
-	Name                      string `json:"name"`
+	ID   int64  `json:"id"`
+	Code string `json:"code"`
+	Name string `json:"name"`
+	// SerialNumber/MeasurementRange/Accuracy (2026-12-10) — реквизиты для таблиц
+	// протокола «Список оборудования» / «Список средств измерения» (см. спеку
+	// docs/superpowers/specs/2026-12-10-lims-equipment-si-protocol-tables-design.md).
+	SerialNumber              string `json:"serial_number"`
+	MeasurementRange          string `json:"measurement_range"`
+	Accuracy                  string `json:"accuracy"`
 	Location                  string `json:"location"`
 	Responsible               string `json:"responsible"`
 	LastCalibration           string `json:"last_calibration"`
@@ -356,7 +362,7 @@ type Equipment struct {
 	UpdatedAt string `json:"updated_at"`
 }
 
-const equipmentColumnsSQL = `id, code, name, location, responsible, last_calibration, next_calibration, status,
+const equipmentColumnsSQL = `id, code, name, serial_number, measurement_range, accuracy, location, responsible, last_calibration, next_calibration, status,
 	commissioned_at, service_life, type, verification_cert_number, verification_cert_date, verification_cert_file_url,
 	verification_act_number, verification_act_date, verification_act_file_url, verification_expiry_date,
 	calibration_interval_months, lab_id, created_at, updated_at`
@@ -365,7 +371,8 @@ func scanEquipmentRow(row pgx.Row) (Equipment, error) {
 	var it Equipment
 	var lc, nc, commAt, certDate, actDate, expiryDate *time.Time
 	var ca, ua time.Time
-	err := row.Scan(&it.ID, &it.Code, &it.Name, &it.Location, &it.Responsible, &lc, &nc, &it.Status,
+	err := row.Scan(&it.ID, &it.Code, &it.Name, &it.SerialNumber, &it.MeasurementRange, &it.Accuracy,
+		&it.Location, &it.Responsible, &lc, &nc, &it.Status,
 		&commAt, &it.ServiceLife, &it.Type, &it.VerificationCertNumber, &certDate, &it.VerificationCertFileURL,
 		&it.VerificationActNumber, &actDate, &it.VerificationActFileURL, &expiryDate, &it.CalibrationIntervalMonths,
 		&it.LabID, &ca, &ua)
@@ -415,10 +422,13 @@ func (s *Server) handleListEquipment(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCreateEquipment(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Code        string `json:"code"`
-		Name        string `json:"name"`
-		Location    string `json:"location"`
-		Responsible string `json:"responsible"`
+		Code             string `json:"code"`
+		Name             string `json:"name"`
+		SerialNumber     string `json:"serial_number"`
+		MeasurementRange string `json:"measurement_range"`
+		Accuracy         string `json:"accuracy"`
+		Location         string `json:"location"`
+		Responsible      string `json:"responsible"`
 		// LabID (2026-09-04) — 0/отсутствует = не привязано (см. Equipment.LabID).
 		LabID *int64 `json:"lab_id"`
 	}
@@ -436,9 +446,9 @@ func (s *Server) handleCreateEquipment(w http.ResponseWriter, r *http.Request) {
 	}
 	var id int64
 	err := s.pool.QueryRow(r.Context(), `
-INSERT INTO equipment (code, name, location, responsible, lab_id)
-VALUES ($1, $2, $3, $4, $5) ON CONFLICT (code) DO NOTHING RETURNING id`,
-		req.Code, req.Name, req.Location, req.Responsible, labID).Scan(&id)
+INSERT INTO equipment (code, name, location, responsible, lab_id, serial_number, measurement_range, accuracy)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (code) DO NOTHING RETURNING id`,
+		req.Code, req.Name, req.Location, req.Responsible, labID, req.SerialNumber, req.MeasurementRange, req.Accuracy).Scan(&id)
 	if err != nil {
 		writeJSON(w, http.StatusConflict, map[string]any{"error": "code already exists"})
 		return
@@ -472,6 +482,9 @@ func (s *Server) handleUpdateEquipment(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Code                      *string `json:"code"`
 		Name                      *string `json:"name"`
+		SerialNumber              *string `json:"serial_number"`
+		MeasurementRange          *string `json:"measurement_range"`
+		Accuracy                  *string `json:"accuracy"`
 		Location                  *string `json:"location"`
 		Responsible               *string `json:"responsible"`
 		Status                    *string `json:"status"`
@@ -546,6 +559,9 @@ UPDATE equipment SET
 	verification_expiry_date = CASE WHEN $17::boolean THEN $18::date ELSE verification_expiry_date END,
 	calibration_interval_months = COALESCE($19, calibration_interval_months),
 	lab_id = CASE WHEN $20::boolean THEN $21::bigint ELSE lab_id END,
+	serial_number = COALESCE($22, serial_number),
+	measurement_range = COALESCE($23, measurement_range),
+	accuracy = COALESCE($24, accuracy),
 	updated_at = now()
 WHERE id = $1`, id, req.Code, req.Name, req.Location, req.Responsible, req.Status,
 		commissionedPresent, commissionedAt,
@@ -557,7 +573,8 @@ WHERE id = $1`, id, req.Code, req.Name, req.Location, req.Responsible, req.Statu
 		actPresent, actDate,
 		expiryPresent, expiryDate,
 		req.CalibrationIntervalMonths,
-		labIDPresent, labIDValue)
+		labIDPresent, labIDValue,
+		req.SerialNumber, req.MeasurementRange, req.Accuracy)
 	if err != nil {
 		if isUniqueViolation(err) {
 			writeJSON(w, http.StatusConflict, map[string]any{"error": "code already exists"})

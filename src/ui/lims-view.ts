@@ -3034,6 +3034,10 @@ export class LimsView extends ItemView {
     // вывода (Кратко/Выписка/Протокол, 2026-09-04 + Справка) — по решению
     // пользователя простые галочки на каждом блоке, без отдельного списка
     // шаблонов. ----
+    // Атрибуты калибровки метода (2026-12-10) — нужны конструктору таблиц
+    // «Список оборудования»/«Список средств измерения» (колонки calibration.attr.*).
+    // Объявлены ДО блока представления, т.к. редактор блоков читает их сразу.
+    const calibrationAttrs: CalibrationAttribute[] = cfg.calibration_attributes.map(a => ({ ...a }));
     const blocks: DocumentBlock[] = cfg.presentation.blocks.map(b => ({ ...b, content: b.content.map(n => ({ ...n })) }));
     // Авто-блоки графиков (2026-08-26, прямой запрос пользователя): раньше графики
     // показывались в карточке заявки отдельной жёсткой панелью мимо системы блоков
@@ -3065,7 +3069,7 @@ export class LimsView extends ItemView {
     const blocksListEl = presentationBody.createDiv();
     redrawBlocks = () => {
       blocksListEl.empty();
-      this.renderBlocksList(blocksListEl, blocks, attrs, charts);
+      this.renderBlocksList(blocksListEl, blocks, attrs, charts, calibrationAttrs);
     };
     redrawBlocks();
     const addBlockBtn = presentationBody.createEl('button', { text: '➕ Добавить блок', cls: 'tn-btn tn-btn-ghost' });
@@ -3349,8 +3353,8 @@ export class LimsView extends ItemView {
     // handleCreateEquipmentCalibration) + форма для испытателя (та же схема, что
     // у обычных результатов, но свой список атрибутов и свои системные поля:
     // Дата калибровки/Температура воздуха в лаборатории/Атмосферное давление/
-    // Влажность воздуха — универсальны для ЛЮБОГО метода, не заводятся здесь). ----
-    const calibrationAttrs: CalibrationAttribute[] = cfg.calibration_attributes.map(a => ({ ...a }));
+    // Влажность воздуха — универсальны для ЛЮБОГО метода, не заводятся здесь).
+    // calibrationAttrs объявлен выше — его же читает редактор блоков. ----
     const calibrationBody = this.renderCollapsibleSection(form, 'Параметры калибровки');
     calibrationBody.createDiv({ cls: 'tn-lims-meta' }).setText(
       'Атрибуты и форма для испытателя, применяемые при калибровке оборудования, для которого этот метод — «Основной» (см. вкладку «Оборудование»).',
@@ -3464,11 +3468,11 @@ export class LimsView extends ItemView {
    * заголовок (для списка, не печатается), три галочки видимости, редактор
    * содержимого (block-editor.ts — визуальный, с чипами-плейсхолдерами),
    * привязанный график. Перетаскивание — порядок блоков в документе. */
-  private renderBlocksList(container: HTMLElement, blocks: DocumentBlock[], attrs: MethodAttribute[], charts: ChartConfig[]): void {
+  private renderBlocksList(container: HTMLElement, blocks: DocumentBlock[], attrs: MethodAttribute[], charts: ChartConfig[], calibrationAttrs: CalibrationAttribute[]): void {
     let dragFromIdx: number | null = null;
     const redraw = (): void => {
       container.empty();
-      this.renderBlocksList(container, blocks, attrs, charts);
+      this.renderBlocksList(container, blocks, attrs, charts, calibrationAttrs);
     };
     blocks.forEach((block, idx) => {
       const card = container.createDiv({ cls: 'tn-lims-method', attr: { draggable: 'true' } });
@@ -3529,7 +3533,7 @@ export class LimsView extends ItemView {
       });
 
       const bodyEl = card.createDiv();
-      renderBlockEditor(bodyEl, block, { app: this.app, attrs, charts }, redraw);
+      renderBlockEditor(bodyEl, block, { app: this.app, attrs, charts, calibrationAttrs }, redraw);
     });
   }
 
@@ -5255,7 +5259,10 @@ export class LimsView extends ItemView {
   private renderEquipmentFieldsForm(body: HTMLElement, eq: Equipment): void {
     if (!this.canEditRefs) {
       body.createDiv({ cls: 'tn-lims-meta tn-lims-mb8' }).setText(
-        `Расположение: ${eq.location || '—'} · Ответственный: ${eq.responsible || '—'} · Статус: ${eq.status || '—'}` +
+        `Код (инвентарный): ${eq.code || '—'} · Заводской №: ${eq.serial_number || '—'}` +
+        (eq.measurement_range ? ` · Диапазон: ${eq.measurement_range}` : '') +
+        (eq.accuracy ? ` · Погрешность: ${eq.accuracy}` : '') +
+        ` · Расположение: ${eq.location || '—'} · Ответственный: ${eq.responsible || '—'} · Статус: ${eq.status || '—'}` +
         (eq.commissioned_at ? ` · Ввод в эксплуатацию: ${this.formatDate(eq.commissioned_at)}` : '') +
         (eq.service_life ? ` · Нормативный срок эксплуатации: ${eq.service_life}` : ''),
       );
@@ -5274,6 +5281,21 @@ export class LimsView extends ItemView {
     locInp.value = eq.location;
     const respInp = row2.createEl('input', { attr: { type: 'text', placeholder: 'Ответственный' }, cls: 'tn-lims-input' });
     respInp.value = eq.responsible;
+    // Реквизиты для таблиц протокола (2026-12-10): заводской номер, диапазон,
+    // погрешность/класс/цена деления — см. спеку equipment-si-protocol-tables.
+    const row2b = form.createDiv({ cls: 'tn-lims-flex' });
+    const serialInp = row2b.createEl('input', {
+      attr: { type: 'text', placeholder: 'Заводской номер' }, cls: 'tn-lims-input',
+    });
+    serialInp.value = eq.serial_number || '';
+    const rangeInp = row2b.createEl('input', {
+      attr: { type: 'text', placeholder: 'Диапазон измерений (для СИ)' }, cls: 'tn-lims-input',
+    });
+    rangeInp.value = eq.measurement_range || '';
+    const accuracyInp = row2b.createEl('input', {
+      attr: { type: 'text', placeholder: 'Погрешность / класс точности / цена деления' }, cls: 'tn-lims-input',
+    });
+    accuracyInp.value = eq.accuracy || '';
     const row3 = form.createDiv({ cls: 'tn-lims-flex' });
     row3.createSpan({ text: 'Дата ввода в эксплуатацию:', cls: 'tn-lims-meta' });
     const commInp = row3.createEl('input', { attr: { type: 'date' }, cls: 'tn-lims-input' });
@@ -5306,6 +5328,9 @@ export class LimsView extends ItemView {
         await this.plugin.syncService.updateEquipment(eq.id, {
           code: codeInp.value.trim(),
           name: nameInp.value.trim(),
+          serial_number: serialInp.value.trim(),
+          measurement_range: rangeInp.value.trim(),
+          accuracy: accuracyInp.value.trim(),
           location: locInp.value.trim(),
           responsible: respInp.value.trim(),
           status: statusInp.value.trim(),
@@ -5324,6 +5349,9 @@ export class LimsView extends ItemView {
         } else {
           eq.code = codeInp.value.trim();
           eq.name = nameInp.value.trim();
+          eq.serial_number = serialInp.value.trim();
+          eq.measurement_range = rangeInp.value.trim();
+          eq.accuracy = accuracyInp.value.trim();
           eq.location = locInp.value.trim();
           eq.responsible = respInp.value.trim();
           eq.status = statusInp.value.trim();
@@ -5903,12 +5931,20 @@ export class LimsView extends ItemView {
   private renderEquipmentForm(): void {
     const form = this.bodyEl.createDiv({ cls: 'tn-lims-series-form' });
     const row = form.createDiv({ cls: 'tn-lims-flex' });
-    const code = row.createEl('input', { attr: { type: 'text', placeholder: 'Код' }, cls: 'tn-lims-input' });
+    const code = row.createEl('input', { attr: { type: 'text', placeholder: 'Код (инвентарный)' }, cls: 'tn-lims-input' });
     const name = row.createEl('input', { attr: { type: 'text', placeholder: 'Название' }, cls: 'tn-lims-input' });
+    const serial = row.createEl('input', { attr: { type: 'text', placeholder: 'Заводской номер' }, cls: 'tn-lims-input' });
     const location = row.createEl('input', { attr: { type: 'text', placeholder: 'Расположение' }, cls: 'tn-lims-input' });
     const responsible = row.createEl('input', { attr: { type: 'text', placeholder: 'Ответственный' }, cls: 'tn-lims-input' });
+    const row2 = form.createDiv({ cls: 'tn-lims-flex' });
+    const range = row2.createEl('input', {
+      attr: { type: 'text', placeholder: 'Диапазон измерений (для СИ)' }, cls: 'tn-lims-input',
+    });
+    const accuracy = row2.createEl('input', {
+      attr: { type: 'text', placeholder: 'Погрешность / класс точности / цена деления' }, cls: 'tn-lims-input',
+    });
     // Лаборатория (2026-09-04) — явная привязка, см. Equipment.lab_id.
-    const labSelect = row.createEl('select', { cls: 'tn-lims-select' });
+    const labSelect = row2.createEl('select', { cls: 'tn-lims-select' });
     labSelect.createEl('option', { value: '0', text: '— Не привязано —' });
     for (const lab of this.labs) labSelect.createEl('option', { value: String(lab.id), text: lab.name || lab.code });
     const addBtn = row.createEl('button', { text: '➕ Добавить', cls: 'tn-btn tn-btn-primary' });
@@ -5918,6 +5954,9 @@ export class LimsView extends ItemView {
         const labId = Number(labSelect.value);
         await this.plugin.syncService.createEquipment({
           code: code.value.trim(), name: name.value.trim(),
+          serial_number: serial.value.trim() || undefined,
+          measurement_range: range.value.trim() || undefined,
+          accuracy: accuracy.value.trim() || undefined,
           location: location.value.trim() || undefined,
           responsible: responsible.value.trim() || undefined,
           lab_id: labId > 0 ? labId : undefined,
