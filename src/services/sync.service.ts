@@ -482,7 +482,10 @@ export class LimsSyncService {
   }
 
   async createEquipment(
-    data: { code: string; name: string; location?: string; responsible?: string; lab_id?: number },
+    data: {
+      code: string; name: string; serial_number?: string; measurement_range?: string; accuracy?: string;
+      location?: string; responsible?: string; lab_id?: number;
+    },
   ): Promise<number> {
     return this.createEntity('/api/lab/equipment', data);
   }
@@ -493,7 +496,8 @@ export class LimsSyncService {
   async updateEquipment(
     id: number,
     data: Partial<{
-      code: string; name: string; location: string; responsible: string; status: string;
+      code: string; name: string; serial_number: string; measurement_range: string; accuracy: string;
+      location: string; responsible: string; status: string;
       commissioned_at: string; service_life: string; type: 'main' | 'auxiliary';
       verification_cert_number: string; verification_cert_date: string;
       verification_act_number: string; verification_act_date: string; verification_expiry_date: string;

@@ -445,8 +445,11 @@ export interface InlineNode {
 export interface TableColumn {
   /** "sequential" (2026-08-29, WP5) — та же нумерация i+1, что series_no, но
    * своя дефолтная подпись «№ п/п» — для таблиц, где «Серия» не подходит
-   * (напр. таблица оборудования, прямой запрос MVP-документа). */
-  kind?: 'attribute' | 'series_no' | 'sequential' | 'photo_before' | 'photo_after';
+   * (напр. таблица оборудования, прямой запрос MVP-документа).
+   * "equipment" (2026-12-10) — колонка таблиц «Список оборудования» /
+   * «Список средств измерения» (RichNode.type equipment_table / si_table):
+   * attribute_id — id поля каталога оборудования либо "calibration.*". */
+  kind?: 'attribute' | 'series_no' | 'sequential' | 'photo_before' | 'photo_after' | 'equipment';
   attribute_id?: string;
   label?: string;
 }
@@ -461,7 +464,7 @@ export interface TableColumn {
  * строка → колонка → inline-содержимое ячейки (та же модель, что абзац —
  * ячейки сразу получают bold/italic/индексы/плейсхолдеры без отдельной логики). */
 export interface RichNode {
-  type: 'paragraph' | 'heading' | 'bullet_list' | 'table' | 'static_table';
+  type: 'paragraph' | 'heading' | 'bullet_list' | 'table' | 'static_table' | 'equipment_table' | 'si_table';
   level?: 2 | 3 | 4;
   align?: 'center' | 'right' | 'justify';
   children?: InlineNode[];
@@ -680,6 +683,13 @@ export interface Equipment {
   id: number;
   code: string;
   name: string;
+  /** Заводской номер (2026-12-10) — печатается в таблицах протокола
+   * «Список оборудования» / «Список средств измерения». */
+  serial_number: string;
+  /** Диапазон измерений (2026-12-10) — только для средств измерения. */
+  measurement_range: string;
+  /** Погрешность / класс точности / цена деления (2026-12-10) — для СИ. */
+  accuracy: string;
   location: string;
   responsible: string;
   last_calibration: string;

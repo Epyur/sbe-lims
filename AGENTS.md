@@ -57,7 +57,9 @@ Comb/Flam/FlamProp (`json_attr.md`, `mail_records.jsonl`) — метод ГВ п
 `created_at`/`customer_number`/`lab_number`/`target_indicator`/`batch_number`/
 `sample_id`/`thickness` (заявка/объект, известны сразу) + `inventor`/`report_date`/
 `samples_in_date`/`exp_date`/`amb_temp`/`amb_pres`/`amb_moist` (испытатель/даты/
-условия среды — заполняются автоматически из письма-результата, `requests.*`).
+условия среды — заполняются формой испытателя; до 2026-11-19 их подставлял
+приём писем-результатов, теперь письма-результаты не принимаются, см.
+lab-service `AGENTS.md`).
 
 **Что автоматически получает новое системное поле** (три поверхности, каталог
 дублирован вручную в трёх местах — синхронизировать при добавлении):
@@ -92,8 +94,8 @@ raw-имя письма — системное. `additional_info`/`substrate`/`m
 
 | Файл | Что это |
 |---|---|
-| `src/main.ts` | `SbeLimsPlugin`: настройки, syncService, refreshMethods (pull методов при onload), view, publishService |
-| `src/services/sync.service.ts` | `LimsSyncService`: JWT из ЦУП, заявки/результаты/расчёт/справочники/графики/протокол, `moveKanbanCard` (2026-08-24, `POST .../kanban-move`), `listLabMembers(labId?)` (без аргумента — полный список, admin; с `lab_id` — ростер одной лабы, доступен любому её участнику), permissions/me, таймауты 30с, понятные 401/403. sendRequestEmail (2026-10-19) возвращает {ok, queued, already_queued} — сервер только ставит отправку в очередь |
+| `src/main.ts` | `SbeLimsPlugin`: настройки, syncService, refreshMethods (каталог методов из `GET /api/lab/methods` при открытии вида — не полный pull при onload, 2026-11-25), view, publishService |
+| `src/services/sync.service.ts` | `LimsSyncService`: JWT из ЦУП, заявки/результаты/расчёт/справочники/графики/протокол, `moveKanbanCard` (2026-08-24, `POST .../kanban-move`), `listMethods` (2026-11-25 — лёгкий справочник методов для подписей вместо полного `sync/pull`), `listLabMembers(labId?)` (без аргумента — полный список, admin; с `lab_id` — ростер одной лабы, доступен любому её участнику), permissions/me, таймауты 30с, понятные 401/403. sendRequestEmail (2026-10-19) возвращает {ok, queued, already_queued} — сервер только ставит отправку в очередь |
 | `src/ui/lims-view.ts` | `LimsView` (тип `sbe-lims-view`): фасад (шапка + сайдбар-дерево + контент). «Все заявки»/«Результаты и протоколы» — один рендер `renderRequests(filter?)` с разными фильтрами по статусу; **«Очередь лаборатории»** (2026-08-24) — Kanban-доска `renderQueueBoard()`, 4 колонки new/received/processing/completed, колонки 2/3 делятся на ячейки по испытателям лабы (`renderPerTesterKanbanColumn`), drag-and-drop + контролы в детали заявки идут через один `performKanbanMove()`; карточка заявки (серии/расчёт/статус-назначение/графики/протокол), «Методы» (список + JSON-редактор конфигов, admin), «Объекты» (только чтение; компактная таблица, название объекта — ссылка на его заявки, 2026-10-18), «Испытатели»/«Оборудование» (список + создание, editor+), «Сотрудники» (список + добавление/удаление, admin). Кнопка «Отправить письмо» (2026-10-19) ставит письмо в очередь: журнал показывает ⏳ в очереди/✅/❌, пока есть pending — кнопка неактивна и журнал опрашивается раз в 3 с |
 | `src/ui/settings-tab.ts` | Настройки: apiUrl + «Права доступа» (роли + общий доступ) |
 | `src/types/lims.ts` | `LimsRequest` (+ `assigned_to`/`completed_at`, 2026-08-24, Kanban-доска), `Lab`, `LabMethod`, `LabObject`, `MeasurementResult`, `AggregatedResult`, `Inventor`, `Equipment`, `LabMember`, `MethodConfig`, `ProtocolResponse`, `DocumentBlock`/`RichNode`(+`align`/`static_table`/`rows`, 2026-08-24)/`InlineNode`(+`sup`/`sub`, 2026-08-24)/`TableColumn`/`PlaceholderSource`/`PlaceholderAgg`, `OperatorFormField`/`MethodOperatorForm` |
@@ -152,6 +154,172 @@ lab_operator/lab_admin/владелец. Не трогали: эндпоинт �
   `min_grade`/`max_grade` (не `worst_grade`/`best_grade`), агрегация правил
   классификации `none`/`avg`/`min`/`max` (не `best`/`worst`).
 
+## 1.1.9 — таблицы оборудования и СИ в протоколе (2026-12-10)
+
+Прямой запрос пользователя: «добавить возможность добавлять условия калибровки и
+атрибуты оборудования в конфигурацию протокола, в окне выбора атрибутов — отдельная
+группа "Оборудование и калибровка"». По приложенному реальному протоколу
+(№ 00 ск/и-2026, раздел 5) форма — **две таблицы**: «Список оборудования» и «Список
+средств измерения». Макет: `docs/mockups/2026-12-09-equipment-si-tables-mockup.html`,
+спека: `docs/superpowers/specs/2026-12-10-lims-equipment-si-protocol-tables-design.md`.
+
+Решения пользователя: только таблицы (инлайн-чипы не добавляем); «Инвентарный номер» —
+существующий `equipment.code`; разделение таблиц по `equipment.type` (`main` —
+оборудование, `auxiliary` — СИ); «Госреестр №» остаётся в наименовании; в справочник
+добавлены `serial_number`, `measurement_range`, `accuracy`.
+
+- Новые `RichNode.type`: `equipment_table`, `si_table`. Колонки — `TableColumn`
+  (`kind="sequential"` и `kind="equipment"`), подпись переопределяется `label`.
+- Конструктор — `renderEquipmentTableEditor` в `block-editor.ts`; кнопки
+  «➕ Таблица оборудования» / «➕ Таблица СИ»; в списке «Добавить колонку» —
+  `<optgroup label="Оборудование и калибровка">` с разделами
+  «Оборудование: …», «СИ: …», «Калибровка: …» (curve-атрибуты не предлагаются).
+  `BlockEditorDeps` получил `calibrationAttrs`, который передаёт `lims-view.ts`.
+- Строки строит сервер один раз в `buildProtocol` (`lab-service/protocol_equipment.go`):
+  основное оборудование метода (`method_equipment.role='main'`, по коду), `equipment_id`
+  серий дополняет список; затем привязанные вспомогательные (`equipment_links`); загрузка
+  только если в отфильтрованных блоках есть такая таблица (`blocksNeedEquipment`).
+  Калибровка — последняя запись `equipment_calibrations` с `calibrated_at <= дата
+  испытания`, с допуском `method_id IS NULL`; дата — последняя `values.exp_date` серии →
+  `requests.exp_date` → `requests.created_at` (не `now()`), форматы `YYYY-MM-DD` и `DD.MM.YYYY`.
+- `loadSeriesValuesWithSeriesNum` теперь отдаёт `equipment_id`.
+
+Проверено: `go build`/`go vet`/`go test ./...` — чисто; `npx tsc --noEmit` EXIT=0,
+`npm run build` OK; `node scripts/check_lab_openapi.mjs` — 90 маршрутов, схема сходится.
+
+**Выложено 2026-12-10**: `lab-service` собран и поднят (`lab_deploy.sh`), миграция
+применилась (`serial_number`/`measurement_range`/`accuracy` в `equipment`), health
+`{"status":"ok"}`, `/sync/pull` без ключа 401, `/docs/` 200, в бинаре есть
+`protocol equipment`/`si_table`. Бэкап оборудования перед миграцией —
+`/root/lab_equipment_backup_20261210.dump`. Самораздача: manifest sha256
+`09dc916b…`, main.js `c87fd0b7…`, styles.css `289f3118…` (стили не менялись);
+`registry_file_overrides` обновлён (`uploadedAt` `2026-12-09T21:30:36Z`),
+базовый `www/registry.json` и git-копия реестра — 1.1.9 (бэкап
+`www/registry.json.bak_release_lims_1.1.9`). `/registry.json` и все три файла
+по https совпали с локальной сборкой. Точки выпуска: `backend` `__BACKEND__`,
+`main` `__MAIN__`; реестр `sbe-apstore-registry` `__REGISTRY__`.
+
+## 1.1.8 — подписи методов на доске не теряются (2026-11-25)
+
+**Заход 1** (по правилу ролей — закрыт центральным агентом). Живая жалоба: на
+доске «Очередь лаборатории» вместо названия метода показывались «#1», «#2»,
+«#3»; после ручной «Синхронизации» названия возвращались.
+
+- **Причина.** `methodName()` (`lims-view.ts`) отдаёт `#<id>`, если метода нет в
+  кэше `plugin.methods`. Кэш заполнялся РОВНО ОДИН РАЗ — в `onload` плагина
+  (`refreshMethods()` через полный `GET /api/lab/sync/pull`, таймаут 30 с).
+  Неудачная попытка писала только `console.warn`, а `LimsView.initShell()` кэш не
+  обновлял: перезагружала его лишь кнопка «Синхронизация» (`syncAndRender`).
+  Поэтому один неудачный стартовый запрос (ЦУП ещё не отдал токен / сервис
+  `sbe-apstore` не опубликован, либо pull не уложился в таймаут на выросшем
+  наборе заявок) оставлял `#id` на всю сессию. Это и есть «не забудь про
+  ub-mode»-вывод: одно решение (когда грузить методы) стояло в месте, где методы
+  не нужны, и без повтора там, где они нужны.
+- **Правка.** `initShell()` грузит каталог методов при открытии вида;
+  `refreshMethods()` ходит в `GET /api/lab/methods` (только справочник, тот же
+  гейт `viewer`), а не в полный pull; вызов из `onload` снят. Из
+  `src/services/sync.service.ts` убраны осиротевшие `token()`/`rawRequest()`.
+- Проверено: `npx tsc --noEmit` EXIT=0, `npm run build` OK; текст новости
+  присутствует в собранном `main.js`.
+**Выложено на самораздачу 2026-11-25**: manifest sha256 `d61d8109…`, main.js
+`170cc7cf…`, styles.css `289f3118…` (стили не менялись с 1.1.2);
+`registry_file_overrides` обновлён (`uploadedAt` `2026-11-25T20:04:25Z`),
+`GET /plugins/sbe-lims/manifest.json` и `/registry.json` отдают 1.1.8, все три
+файла по https совпали с локальной сборкой. Точки выпуска: `backend`
+`e7507a1`, `main` `c8f264a`; реестр `sbe-apstore-registry` `6c92dc6` (бэкап
+серверного файла — `www/registry.json.bak_release_lims_1.1.8`). Сервер
+(`lab-service`) не менялся.
+
+Операционный казус этой сессии (пустой вызов SSH-ключа с forced command
+`deploy` поднял весь стек) записан в корневом `plugins/AGENTS.md` — «Грабли:
+служебный SSH-ключ с forced command (2026-11-25)».
+
+## 1.1.7 — тексты настроек и справки под приём только заявок (2026-11-20)
+
+Релиз за бэкендом: `lab-service` (ветка `backend`, коммиты `e4de60d`,
+`bb61bba`) опрашивает только `LPITrack` и читает папку с курсора UID;
+письма-результаты (`Comb`/`Flam`/`FlamProp`) больше не разбираются
+автоматически. Разбор одного письма остался ручным — `fetch-mail`.
+
+- `settings-tab.ts`: раздел называется «Приём **заявок** по email (администратор)»;
+  описание тумблера говорит про `LPITrack`; карта методов объясняет, что нужны
+  все три ключа (`method1`/`method2`/`method3`) — у легаси-заявок метод берётся
+  из `aim_indicator`, без полной карты ГВ/РП уйдут в `unknown method`.
+- `lims-view.ts` / `block-editor.ts` / `types/lims.ts`: системные данные больше
+  не обещают автозаполнение из письма-результата — их вводит форма испытателя;
+  синонимы атрибутов и импорт «из реального письма» помечены как ручной путь
+  (архивное письмо / `fetch-mail`).
+- `main.ts`: новость ЦУП под 1.1.7 — канал заявок восстановлен, результаты по
+  почте больше не принимаются. № версии поднят и в `manifest.json`, и в
+  `package.json` (правка байтовая, без BOM и смены переводов строк).
+
+Проверено: `npx tsc --noEmit` EXIT=0, `npm run build` OK; сервер — `go build`/
+`vet`/`test` в `golang:1.24-alpine`, `check_lab_openapi.mjs` — 90 маршрутов.
+**Выложено на самораздачу 2026-11-20**: manifest sha256 `c8055811…`,
+main.js `77be3ae1…`, styles.css `289f3118…`; `registry_file_overrides` обновлён,
+`GET /plugins/sbe-lims/manifest.json` отдаёт 1.1.7.
+
+## 1.1.6 — журнал Telegram: «заменено повторным закрытием» (2026-11-06)
+
+Follow-up to 1.1.5 on the live case (request 504-ГГ). The message arrives now, but
+the journal in the request card showed the previous closure's row as «в очереди».
+
+- The row is `superseded` — the closure it belongs to really was delivered, and its
+  message was replaced by the message about the later closure. The plugin mapped
+  only `sent`/`failed` and sent everything else to «в очереди», so an archived row
+  looked like a stuck one.
+- `statusLabel` in `lims-view.ts` now says «отправлено (заменено повторным
+  закрытием)». `superseded` is an archived state, never a queue state — only
+  `pending` means "waiting".
+
+## 1.1.5 — Telegram-уведомление о повторном закрытии заявки (2026-11-06)
+
+Live complaint: a request is closed, the Telegram channel gets «✅ Выполнена»; the
+request is sent back for rework and closed again — **the second message never comes**.
+
+- **Root cause (server, `lab-service/telegram_notify.go`).** The trigger fired both
+  times (`handleSetRequestStatus` / `handleKanbanMove` / `refresh` paths all call
+  `triggerTelegramCompleted` only on a real `→ completed` transition), but the
+  enqueue was swallowed by the outbox dedup: partial unique index
+  `uq_tg_outbox_dest (request_id, event, chat_id, thread_id) WHERE status <> 'failed'`
+  plus `ON CONFLICT DO NOTHING`. The first `completed` row stays `sent` forever, so
+  the second insert affected zero rows — silently, with no log line.
+- **Fix.** New `supersedePreviousCompleted` runs before every `completed` insert:
+  already **sent** rows for the same destination become `status='superseded'`
+  (they stay in the request's journal, they already reached the channel) and leave
+  the partial index, so the dedup now only collapses repeats *within one closure*.
+  The decision is the pure function `completedRedeliverEvent(event)` — redelivery is
+  enabled for `completed` only: «Создана» happens once per request and stays
+  deduplicated forever. An error in the supersede step now logs and skips the
+  channel (before, the silent zero-row insert was the whole failure).
+- `enqueued` is now derived from `RowsAffected() > 0`, not from "the query did not
+  fail" — no pointless worker nudge on a zero-row insert.
+- **Why this stayed invisible for a month.** Exactly **seven** requests were closed
+  more than once (`1657` three times, `1518/1519/1385/1535/1656/1522` twice), all
+  before the fix, and each has exactly **one** `completed` outbox row — the second
+  rows were never inserted, so nothing in the journal hinted at a problem. `1657`
+  was reopened and closed three times on 2026-11-06 alone (06:36→09:06,
+  09:17:46→09:17:52) and still shows one row.
+- `1656`/`1657` belong to project `24` (`PVC SAMPLES`), whose own rule covers
+  `completed` into `(chat -1002668536527, thread 10)` — so the missing message is
+  indeed the dedup, not a rule mismatch. Anything enqueued after the deploy sends
+  normally.
+- Tests: `TestCompletedRedeliverEventOnlyForCompleted` (completed yes, created and
+  unknown no). `go vet`, `go test ./...`, `gofmt -l` — clean.
+- **Deployed 2026-11-06 12:26 MSK**: source tar (`lab-service`, `git archive` of
+  `backend` + the two edited files) → `/opt/mailers`, backup `lab-service.bak-lab-20261106`,
+  `md5sum` of `telegram_notify.go` matched on both sides
+  (`b8245424d566924a401734744a8922df`), `docker compose build lab` OK,
+  `up -d --force-recreate --no-deps lab`, `CREATED 09:26:57Z`, health `{"status":"ok"}`,
+  `sync/pull` without a key `401`, marker strings `superseded` /
+  `completedRedeliverEvent` present in the binary, bridge
+  `http://portal-embed:3000/internal/telegram/send` answers `403` to a bad secret
+  (reachable, not 404). Live closure after the fix not yet observed.
+- Plugin version 1.1.4 → **1.1.5** only because the ЦУП news text changed (the
+  `announceUpdate` call is version-gated); the TS logic itself is untouched.
+  `tsc --noEmit` EXIT=0, `npm run build` OK, the news string is present in `main.js`
+  in its escaped (`\uXXXX`) form.
+
 ## Статус
 
 Дорожная карта MVP (WP1–WP9) закрыта 2026-08-29: весь план
@@ -159,6 +327,139 @@ lab_operator/lab_admin/владелец. Не трогали: эндпоинт �
 завершении поднята сразу до **1.0.0**. Снимок статуса на 2026-08-28 и вся история
 работ по версиям (с 2026-08-18) — в [архиве плагина](agents_arhiv.md). Текущие
 номера версий и правила синхронизации — в корневом `plugins/AGENTS.md`.
+
+## Найденное при разборе настроек методов ГВ и РП (2026-10-27) — к исполнению
+
+Разбор делался для передачи настроек методов другому разработчику. Полное описание
+алгоритмов ГГ / ГВ / РП (формулы, границы классификации, формы, протокол) и снимок
+базы `lab` на 2026-10-27 лежат **вне проекта**: `C:\Obsidian\mailers\lab_db_dump\`
+(`lab-2026-10-27.dump`, `methods-2026-10-27.tsv`, `methods_json/*.json`,
+`ОПИСАНИЕ-метод-ГГ.md`, `ОПИСАНИЕ-методы-ГВ-и-РП.md`). Ниже — что по итогам
+найдено и требует правок. **Правки согласованы «в ближайшее время», но НЕ
+выполнены.**
+
+1. ~~**Бэкап базы `lab` фактически отсутствует (самое срочное).**~~ —
+   **infrastructure part closed 2026-10-29; restore rehearsal still pending** (off-hours).
+   Before 2026-10-29: the host backup script dumped **only** `mailers`, `lab` was not in
+   the script; the S3 push had been failing since late August (`s3.firstvds.ru` did not
+   resolve, and the `rclone.conf` key pair got `403 AccessDenied` on `firsts3.ru`); no
+   `Backup OK` line in `/var/log/mailers_backup.log`. The only `lab` snapshot was
+   `lab-2026-10-27.dump`.
+   - **Done 2026-10-29, working hours, without stopping or restarting any container**
+     (`pg_dump` does not pause a service): backups run from the host script (`backup.sh`)
+     (host file, never in git; old copy — `backup.sh.bak-20261029`), `rclone.conf` rewritten
+     to `https://firsts3.ru` with the application storage keys from the stack environment file
+     (old copy — `rclone.conf.bak-20261029`).
+   - Script shape: a `container|db` table (12 entries — `mailers`, `lab`, `auth`,
+     `documents`, `offers`, `ekn`, `contacts`, `agent`, `photo`, `kb`, `presentations`,
+     `llm`), `pg_dump -Fc` (no gzip pipe: the exit code is no longer lost), a
+     `pg_restore -l` integrity gate plus a 1 KB floor (below it a dump is rejected; the
+     `presentations` database is legitimately 3.2 KB — one table, 11 rows), an honest
+     `Backup OK (12/12 dbs, off-site copies ok: 2/2)` / `Backup FAILED ...` line with a
+     non-zero exit, rotation that always runs, and a single-instance lock.
+   - Two destinations on the same keys: `mailers-backup` and the new `mailers-backup2`.
+     Cron stays `30 2 * * *`, now wrapped in `flock -n /var/lock/mailers_backup.cron`.
+   - Manual full run 2026-10-29 09:27: 12/12 dumps passed the gate, 2/2 copies landed,
+     both buckets match the local set byte for byte; `lab.dump` = 188 945 776 B, disk 71 %
+     used (23 GB free).
+   - **Restore rehearsal done 2026-10-29 (evening):** `backup-verify.sh` restores the
+     newest `lab.dump` into a throwaway database on the same container, compares
+     `SELECT count(*) FROM requests`, and drops the scratch database via `trap`. First run:
+     `restored lab: 691 requests, live: 699, 15s`, `restore OK`. It runs on its own cron at
+     `0 5 * * *`. The script also passes a negative test — a truncated dump is rejected with
+     `verify FAILED: pg_restore rejected the dump` and leaves no scratch database behind.
+   - **`email_ingest_pending_results` cleaned 2026-10-29** (item 2), only after the
+     rehearsal was green: all 172 rows exported to `pending_results_archive.jsonl`
+     (metadata) and `pending_results_archive.attachments.jsonl` (247 MB), uploaded to both
+     buckets, then deleted and `VACUUM FULL`-ed. Database 273 MB → 24 MB, table 16 KB.
+     A dump taken after the cleanup restores 699 = 699.
+   - **Root cause fixed and deployed 2026-10-29** (item 2 source, `lab-service`, branch
+     `backend`, commit `fdca239`): one row per `external_id` (unique index +
+     `ON CONFLICT DO UPDATE`), age-based archival to
+     `email_ingest_pending_results_archive` after `pendingResultMaxAge` (30 days), pure
+     `pendingRowDecision(age)` covered by a test, and a migration that collapses existing
+     duplicates **before** creating the unique index. Plugin version stays 1.1.4 — no TS
+     changed. Deployed by rebuilding the `lab` container; health `ok`, migration applied
+     (both `email_ingest_pending_results_pkey` and `uq_email_ingest_pending_external`
+     present), backup and restore rehearsal re-run afterwards and green.
+   - **Code review of the shipped script, 2026-10-29 (read-only, nothing fixed on the spot).**
+     Ten findings, table and the evening batch in the plan, section
+     "Review of the shipped `backup.sh`". Two of them can still yield a false `Backup OK`:
+     (a) `docker exec printenv` / `pg_dump` run outside a `set +e` window, so a failing
+     `docker exec` kills the script through `set -e` with no `Backup FAILED` line and no
+     rotation; (b) push success is judged by the number of objects, not by their size, so a
+     truncated copy under a correct name passes. Also: hardcoded container names with no
+     cross-check against `docker compose ps`, a rotation line logged even when nothing was
+     deleted, a `-name '20*'` local sweep wider than the date folders, two different locks
+     (script plus cron) and the destination list duplicated across push and rotation.
+     `shellcheck` is available neither locally nor on the host, and `crapper`/`dryer` do not
+     parse bash — the review is a manual reading, not a tool run.
+2. **`email_ingest_pending_results` раздулась до 250 МБ из ~266 МБ всей базы**
+   (172 строки, все — с фото в base64, до 6,7 МБ на строку; 236 МБ в
+   `attachments`). Причины: (а) повторы — 55 уникальных `external_id` из 172 строк;
+   (б) `attempts` у них **34 800+** при `pendingResultMaxAttempts = 20`
+   (`email_ingest.go`) — по коду после порога строка не удаляется, а воркер
+   продолжает крутить её каждые ~2 мин уже полтора месяца; (в) ни у одного
+   `external_id` нет пары в `requests.external_id` (0 из 172) — данные протухли в
+   августе. Правка: прекращать повтор (удалять или уводить в архив) по возрасту/
+   попыткам; разово вычистить накопленное — **только после починки бэкапа п. 1**.
+3. **Метод РП: в форме испытателя длина подписана «см», а в БД и в калибровочной
+   кривой — миллиметры** (`operator_form.fields`, label у `length_of_distraction`;
+   в `input_parameters` аккуратно написано «мм»). Если введут 20 (см), сервер
+   посчитает 20 мм.
+4. **Метод РП: длина повреждения пишется текстом в `additional_info`, а в
+   `length_of_distraction` стоит 0** — так в 138 из 220 серий (сентябрь—октябрь
+   2026). Следствие: почти все заявки РП этого периода дают
+   `average_damage_length = 0` → `agg_flam_flow_density = 12` (значение кривой в
+   x = 0) → `РП1` и «Соответствует» независимо от реального результата. Старые
+   заявки 2025 г. (100–240 в поле) считаются нормально. Правка: разобраться, откуда
+   идёт такое заполнение (форма/разбор письма), после исправления — пересчёт
+   затронутых заявок.
+5. **Выбор калибровки РП зависит от `requests.exp_date`, который почти нигде не
+   заполнен**: у ГВ пусто 209 из 209, у РП — 1 из 71 (и та в формате `07.08.2026`,
+   который сервер не разбирает — ждёт `YYYY-MM-DD`). Пока калибровка одна
+   (28.08.2026) это безвредно, но вторая калибровка начнёт применяться и к старым
+   испытаниям при пересчёте. Правка: заполнять дату испытания на заявке в
+   `YYYY-MM-DD` (или передавать дату серии).
+6. **Метод ГГ: пустая итоговая группа горючести при непустом остальном расчёте.**
+   Заявка 1443 (28.09.2026): в единственной серии `temp_of_smog = ""` (каналы
+   `tp1…tp4_smog` тоже пустые, `smoke_temp_curve` нет). Цепочка
+   `avg(temp_of_smog)` → подгруппа по дыму → `min_grade(...)` рвётся на первом
+   звене: `avg_temp_of_smog` не считается, `smoke_temp_combustibility_group` нет,
+   `combustibility_group` нет, `target_group_compliance` нет — в протоколе пусто
+   в группе и в заключении, остальные подгруппы и их соответствия на месте. В
+   логах ГГ за 30 дней 25 пропусков `combustibility_group` и 6 —
+   `avg_temp_of_smog` (затронуто 6 заявок). Правка: не давать сохранять серию без
+   температуры (или считать `temp_of_smog` из `smoke_temp_curve`, если прибор её
+   прислал — такой формулы СЕЙЧАС НЕТ), после — пересчёт заявок.
+7. **Метод ГГ: `average_comb_length` назван «Степень повреждения по длине, %», а
+   фактически это среднее четырёх длин В САНТИМЕТРАХ** (формула
+   `avg(comb_length_1..4)`, пороги классификации 65/85 — тоже в см, расчёт верный).
+   Название вводит в заблуждение и уходит в протокол — поправить `input_parameters.name`.
+8. **Метод ГГ: подложка «Без подложки» (подсказка формы) против «Без основания»
+   (реальные данные).** Условие видимости поля «Способ крепления» —
+   `substrate != "Без подложки"`; при значении «Без основание/Без основания» поле
+   ошибочно показывается. Правка: добавить вариант в подсказки и в условие либо
+   ограничить ввод.
+9. **Метод ГГ: единицы давления расходятся** — в форме «мм рт. ст.», в блоке
+   протокола «кПа»; в данных и 101 (кПа), и 745/755/757 (мм рт. ст.). Выбрать одну
+   единицу, привести форму, протокол и данные.
+10. **Метод ГГ: подгруппы сравниваются с ОБЩЕЙ целевой группой, а не с целью по
+    своему параметру.** Одно правило классификации пишет 6 выходов (итог + пять
+    подгрупп) по схеме `>= цели`; в модели нет отдельной цели на параметр, поэтому
+    «по длине — не соответствует» означает «подгруппа по длине ниже ОБЩЕЙ цели», а
+    не «ниже колонки таблицы ГОСТа для своей подгруппы». Менять — только по
+    решению заказчика (нужна новая модель цели).
+11. **Метод ГГ: таблицы «Критерии оценивания» и «Итоговая оценка» в протоколе —
+    статические, введены вручную.** При правке порогов классификации их надо
+    править отдельно, иначе в протоколе останется старый ГОСТовский текст с
+    прежними числами. Там же живут все плейсхолдеры подгрупп: добавили/убрали
+    подгруппу — правьте и формулу `min_grade`, и эти две таблицы.
+12. **Метод ГГ: `fill_method` у агрегированных показателей стоит `manual` при
+    заданной `aggregation`** (`avg_temp_of_smog`, `average_mass_loss`,
+    `agg_comb_length`, `agg_burning_drops`, `average_combustion_time`). Это не
+    ошибка — значения пишет формула, которую сервер строит из `aggregation`;
+    менять на `calculated` не нужно (иначе формула не построится).
 
 ## Статистика ошибок и отступлений
 

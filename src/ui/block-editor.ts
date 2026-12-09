@@ -2,6 +2,7 @@ import { App, Modal } from 'obsidian';
 import { toggleSubSupPalette } from './subsup';
 import type {
   AttributeDataType,
+  CalibrationAttribute,
   ChartConfig,
   DocumentBlock,
   InlineNode,
@@ -83,7 +84,47 @@ export interface BlockEditorDeps {
   app: App;
   attrs: MethodAttribute[];
   charts: ChartConfig[];
+  /** Атрибуты калибровки метода (2026-12-10) — нужны конструктору таблиц
+   * «Список оборудования»/«Список средств измерения», чтобы предложить колонки
+   * calibration.attr.<id> с человекочитаемыми подписями (curve-атрибуты не
+   * предлагаются, как timeseries у обычных). */
+  calibrationAttrs: CalibrationAttribute[];
 }
+
+/** Колонки таблиц оборудования/СИ (2026-12-10) — зеркало Go equipmentFieldDefs
+ * (lab-service/protocol_equipment.go), синхронизировать вручную. siOnly — поле
+ * есть только у средств измерения. */
+const EQUIPMENT_TABLE_FIELDS: Array<{ id: string; label: string; siOnly?: boolean }> = [
+  { id: 'name', label: 'Наименование' },
+  { id: 'code', label: 'Инвентарный номер' },
+  { id: 'serial_number', label: 'Заводской номер' },
+  { id: 'verification_expiry_date', label: 'Дата следующей аттестации / очередной поверки' },
+  { id: 'type', label: 'Тип' },
+  { id: 'status', label: 'Статус' },
+  { id: 'location', label: 'Расположение' },
+  { id: 'responsible', label: 'Ответственный' },
+  { id: 'commissioned_at', label: 'Дата ввода в эксплуатацию' },
+  { id: 'service_life', label: 'Нормативный срок эксплуатации' },
+  { id: 'verification_cert_number', label: 'Номер сертификата аттестации' },
+  { id: 'verification_cert_date', label: 'Дата сертификата аттестации' },
+  { id: 'verification_act_number', label: 'Номер акта поверки' },
+  { id: 'verification_act_date', label: 'Дата акта поверки' },
+  { id: 'last_calibration', label: 'Последняя калибровка' },
+  { id: 'next_calibration', label: 'Следующая калибровка' },
+  { id: 'calibration_interval_months', label: 'Интервал калибровки, мес.' },
+  { id: 'measurement_range', label: 'Диапазон измерений', siOnly: true },
+  { id: 'accuracy', label: 'Погрешность / класс точности / цена деления', siOnly: true },
+];
+
+/** Системные поля журнала калибровок — вторая часть группы «Оборудование и
+ * калибровка». */
+const CALIBRATION_TABLE_FIELDS: Array<{ id: string; label: string }> = [
+  { id: 'calibration.date', label: 'Дата калибровки' },
+  { id: 'calibration.amb_temp', label: 'Температура воздуха при калибровке, °C' },
+  { id: 'calibration.amb_pres', label: 'Атмосферное давление при калибровке' },
+  { id: 'calibration.amb_moist', label: 'Влажность воздуха при калибровке, %' },
+  { id: 'calibration.result', label: 'Результат калибровки' },
+];
 
 /** Заголовок чипа-плейсхолдера — используется и при вставке, и при построении
  * DOM из уже сохранённого AST (перезагрузка редактора). */
@@ -607,6 +648,137 @@ function renderAlignSelect(container: HTMLElement, node: RichNode): void {
   });
 }
 
+/** Подпись колонки таблицы оборудования/СИ (2026-12-10) — явная подпись, иначе
+ * каталог, иначе имя атрибута калибровки метода, иначе id. */
+function equipmentColumnLabel(col: TableColumn, si: boolean, calibrationAttrs: CalibrationAttribute[]): string {
+  if (col.label) return col.label;
+  if (col.kind === 'sequential' || col.kind === 'series_no') return '№ п/п';
+  const id = col.attribute_id || '';
+  if (id.startsWith('calibration.attr.')) {
+    const attrID = id.slice('calibration.attr.'.length);
+    return calibrationAttrs.find(a => a.id === attrID)?.name || attrID;
+  }
+  if (id === 'verification_expiry_date') {
+    return si ? 'Дата очередной поверки' : 'Дата следующей аттестации';
+  }
+  if (id === 'name') {
+    return si ? 'Наименование и тип СИ' : 'Наименование оборудования';
+  }
+  return CALIBRATION_TABLE_FIELDS.find(f => f.id === id)?.label
+    || EQUIPMENT_TABLE_FIELDS.find(f => f.id === id)?.label
+    || id;
+}
+
+/** Колонки по умолчанию для новой таблицы — набор из реального протокола
+ * (раздел 5, таблицы 1 и 2): № п/п, наименование, инвентарный, заводской,
+ * дата; у СИ ещё диапазон и погрешность. */
+function defaultEquipmentTableColumns(si: boolean): TableColumn[] {
+  const cols: TableColumn[] = [
+    { kind: 'sequential' },
+    { kind: 'equipment', attribute_id: 'name' },
+    { kind: 'equipment', attribute_id: 'code' },
+    { kind: 'equipment', attribute_id: 'serial_number' },
+  ];
+  if (si) {
+    cols.push({ kind: 'equipment', attribute_id: 'measurement_range' });
+    cols.push({ kind: 'equipment', attribute_id: 'accuracy' });
+  }
+  cols.push({ kind: 'equipment', attribute_id: 'verification_expiry_date' });
+  return cols;
+}
+
+/** Конструктор таблицы «Список оборудования» / «Список средств измерения»
+ * (2026-12-10). Строки НЕ редактируются: сервер строит их из данных заявки
+ * (основное оборудование, использованное в сериях, и привязанные к нему
+ * вспомогательные приборы). Здесь настраиваются только колонки. */
+function renderEquipmentTableEditor(
+  container: HTMLElement,
+  node: RichNode,
+  deps: BlockEditorDeps,
+  onStructuralChange: () => void,
+  si: boolean,
+): void {
+  if (!node.columns) node.columns = [];
+  container.createDiv({ cls: 'tn-lims-meta' }).setText(
+    si
+      ? 'Строки — средства измерения, привязанные к основному оборудованию метода (вкладка «Оборудование» → «Связанное оборудование»). Данные берутся из справочника и журнала калибровок; колонки выбираются ниже (⠿ — порядок).'
+      : 'Строки — основное оборудование, привязанное к методу (вкладка «Оборудование»), плюс приборы, указанные в сериях заявки. Данные берутся из справочника; колонки выбираются ниже (⠿ — порядок).',
+  );
+  const listEl = container.createDiv();
+  let dragFromIdx: number | null = null;
+  const redraw = (): void => {
+    listEl.empty();
+    node.columns!.forEach((col: TableColumn, idx: number) => {
+      const row = listEl.createDiv({ cls: 'tn-lims-flex', attr: { draggable: 'true' } });
+      row.style.cursor = 'grab';
+      row.addEventListener('dragstart', (ev) => { dragFromIdx = idx; ev.stopPropagation(); });
+      row.addEventListener('dragover', (ev) => ev.preventDefault());
+      row.addEventListener('drop', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (dragFromIdx === null || dragFromIdx === idx) return;
+        const [moved] = node.columns!.splice(dragFromIdx, 1);
+        node.columns!.splice(idx, 0, moved);
+        dragFromIdx = null;
+        redraw();
+      });
+      row.createSpan({ text: '⠿', cls: 'tn-lims-meta' });
+      row.createSpan({ text: equipmentColumnLabel(col, si, deps.calibrationAttrs) });
+      const labelInput = row.createEl('input', {
+        attr: { type: 'text', placeholder: 'подпись (опц.)' }, cls: 'tn-lims-input',
+      });
+      labelInput.value = col.label || '';
+      labelInput.addEventListener('change', () => { col.label = labelInput.value.trim() || undefined; });
+      const colSupBtn = row.createEl('button', {
+        text: 'x²', cls: 'tn-btn tn-btn-ghost', attr: { title: 'Вставить надстрочный/подстрочный символ' },
+      });
+      colSupBtn.addEventListener('click', (e) => { e.preventDefault(); toggleSubSupPalette(row, labelInput); });
+      const delBtn = row.createEl('button', { text: '✖', cls: 'tn-btn tn-btn-ghost' });
+      delBtn.addEventListener('click', () => { node.columns!.splice(idx, 1); onStructuralChange(); });
+    });
+  };
+  redraw();
+
+  const addRow = container.createDiv({ cls: 'tn-lims-flex' });
+  const select = addRow.createEl('select', { cls: 'tn-lims-select' });
+  select.createEl('option', { attr: { value: '' }, text: '— выбрать колонку —' });
+  if (!node.columns.some(c => c.kind === 'sequential')) {
+    select.createEl('option', { attr: { value: '__sequential__' }, text: '№ п/п' });
+  }
+  // Одна именованная группа — прямое требование пользователя («отдельная группа
+  // "Оборудование и калибровка"»). Вложенные optgroup HTML не поддерживает,
+  // поэтому внутри группы подпись опции начинается с раздела.
+  const group = select.createEl('optgroup', { attr: { label: 'Оборудование и калибровка' } });
+  for (const f of EQUIPMENT_TABLE_FIELDS) {
+    if (f.siOnly && !si) continue;
+    if (node.columns.some(c => c.attribute_id === f.id)) continue;
+    group.createEl('option', {
+      attr: { value: f.id },
+      text: `${f.siOnly ? 'СИ' : 'Оборудование'}: ${f.label}`,
+    });
+  }
+  for (const f of CALIBRATION_TABLE_FIELDS) {
+    if (node.columns.some(c => c.attribute_id === f.id)) continue;
+    group.createEl('option', { attr: { value: f.id }, text: `Калибровка: ${f.label}` });
+  }
+  for (const a of deps.calibrationAttrs) {
+    if (a.data_type === 'curve') continue;
+    const id = `calibration.attr.${a.id}`;
+    if (node.columns.some(c => c.attribute_id === id)) continue;
+    group.createEl('option', { attr: { value: id }, text: `Калибровка: ${a.name || a.id}` });
+  }
+  const addBtn = addRow.createEl('button', { text: '➕ Колонка', cls: 'tn-btn tn-btn-ghost' });
+  addBtn.addEventListener('click', () => {
+    if (!select.value) return;
+    if (select.value === '__sequential__') {
+      node.columns!.push({ kind: 'sequential' });
+    } else {
+      node.columns!.push({ kind: 'equipment', attribute_id: select.value });
+    }
+    onStructuralChange();
+  });
+}
+
 /** Один узел содержимого блока — заголовок редактора зависит от типа.
  * onStructuralChange — единственная точка перерисовки: она всегда полностью
  * перестраивает весь список блоков сверху (см. LimsView.renderBlocksList),
@@ -643,6 +815,14 @@ function renderRichNodeEditor(
     renderStaticTableEditor(container, node, deps, onStructuralChange);
     return;
   }
+  if (node.type === 'equipment_table') {
+    renderEquipmentTableEditor(container, node, deps, onStructuralChange, false);
+    return;
+  }
+  if (node.type === 'si_table') {
+    renderEquipmentTableEditor(container, node, deps, onStructuralChange, true);
+    return;
+  }
   // "paragraph"
   renderAlignSelect(container, node);
   if (!node.children) node.children = [];
@@ -652,6 +832,8 @@ function renderRichNodeEditor(
 const NODE_TYPE_LABEL: Record<RichNode['type'], string> = {
   paragraph: 'Абзац', heading: 'Заголовок', bullet_list: 'Список', table: 'Таблица',
   static_table: 'Статическая таблица',
+  equipment_table: 'Таблица оборудования',
+  si_table: 'Таблица средств измерения',
 };
 
 /** Редактор ОДНОГО блока документа — список строк (абзац/заголовок/список/
@@ -723,6 +905,16 @@ export function renderBlockEditor(
   const addStaticTableBtn = addRow.createEl('button', { text: '➕ Статическая таблица', cls: 'tn-btn tn-btn-ghost' });
   addStaticTableBtn.addEventListener('click', () => {
     block.content.push({ type: 'static_table', rows: [[[], []], [[], []]] });
+    onStructuralChange();
+  });
+  const addEquipmentTableBtn = addRow.createEl('button', { text: '➕ Таблица оборудования', cls: 'tn-btn tn-btn-ghost' });
+  addEquipmentTableBtn.addEventListener('click', () => {
+    block.content.push({ type: 'equipment_table', columns: defaultEquipmentTableColumns(false) });
+    onStructuralChange();
+  });
+  const addSiTableBtn = addRow.createEl('button', { text: '➕ Таблица СИ', cls: 'tn-btn tn-btn-ghost' });
+  addSiTableBtn.addEventListener('click', () => {
+    block.content.push({ type: 'si_table', columns: defaultEquipmentTableColumns(true) });
     onStructuralChange();
   });
 
