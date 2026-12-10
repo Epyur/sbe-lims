@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log"
 	"net/http"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +22,12 @@ type Project struct {
 	IsEkn       bool   `json:"is_ekn"`
 	GroupID     int64  `json:"group_id"`
 	OwnerEmail  string `json:"owner_email"`
+	// EffectiveGroupID — группа видимости с наследованием от основного проекта:
+	// подпроект без своей группы принимает группу ближайшего предка, у которого
+	// она задана (2026-12-10, прямой запрос владельца). Только чтение: в БД
+	// пишется `group_id`, а не это поле — иначе подпроект перестал бы следовать
+	// за родителем после первой же правки.
+	EffectiveGroupID int64 `json:"effective_group_id"`
 	// Триггеры почтового приёма (2026-09-02, прямой запрос пользователя): заявка
 	// без своего ЕКН-автопроекта, поступившая по почте, попадает в этот проект,
 	// если её ЕКН/отправитель совпал с триггером — см. email_ingest.go
@@ -34,16 +39,103 @@ type Project struct {
 	UpdatedAt         string `json:"updated_at"`
 }
 
-// loadVisibleProjects возвращает проекты, видимые пользователю: публичные, его собственные,
-// доступные по группе (член группы) или админу. Включены предки видимых проектов,
-// чтобы дерево не рвалось.
+// projectVisibleFor — правило видимости ОДНОГО проекта для пользователя:
+// публичный (без группы видимости по всей цепочке), свой (владелец) или
+// доступный по группе.
+//
+// Иерархия доступа не даёт: до 2026-12-10 к списку добавлялись предки видимых
+// проектов «чтобы дерево не рвалось», и публичный подпроект (автопроект по ЕКН)
+// показывал всем закрытого родителя — живая жалоба: fireservice@tn.ru видел
+// PVC MEMBRANE (группа 2, в которой его нет). Теперь закрытый проект виден
+// только по своему правилу, а публичный подпроект наследует его видимость —
+// см. effectiveProjects.
+func projectVisibleFor(p Project, email string, groupIDs map[int64]bool) bool {
+	if p.OwnerEmail == email {
+		return true
+	}
+	if p.EffectiveGroupID == 0 {
+		return true
+	}
+	return groupIDs[p.EffectiveGroupID]
+}
+
+// effectiveProjects возвращает копии проектов с заполненным EffectiveGroupID:
+// подпроект без своей группы видимости принимает группу основного проекта —
+// ближайшего предка, у которого группа задана. Своя группа сильнее родительской
+// (иначе публичный родитель рассекретил бы закрытый подпроект). Цикл в
+// parent_id (испорченные данные) ограничен глубиной и группу не наследует.
+func effectiveProjects(all []Project) []Project {
+	byID := make(map[int64]Project, len(all))
+	for _, p := range all {
+		byID[p.ID] = p
+	}
+	memo := make(map[int64]int64, len(all))
+	var resolve func(id int64, depth int) int64
+	resolve = func(id int64, depth int) int64 {
+		if g, ok := memo[id]; ok {
+			return g
+		}
+		p, ok := byID[id]
+		if !ok {
+			return 0
+		}
+		g := p.GroupID
+		if g == 0 && p.ParentID != 0 && depth <= len(all) {
+			g = resolve(p.ParentID, depth+1)
+		}
+		memo[id] = g
+		return g
+	}
+	out := make([]Project, len(all))
+	for i, p := range all {
+		p.EffectiveGroupID = resolve(p.ID, 0)
+		out[i] = p
+	}
+	return out
+}
+
+// visibleProjectsFor — чистая функция: какие проекты видит не-admin. Порядок
+// исходного списка сохраняется (он приходит ORDER BY id).
+func visibleProjectsFor(all []Project, email string, groupIDs map[int64]bool) []Project {
+	visible := make([]Project, 0, len(all))
+	for _, p := range all {
+		if projectVisibleFor(p, email, groupIDs) {
+			visible = append(visible, p)
+		}
+	}
+	return visible
+}
+
+// loadVisibleProjects возвращает проекты, видимые пользователю: публичные, его
+// собственные, доступные по группе (член группы) или все для админа.
 func (s *Server) loadVisibleProjects(ctx context.Context, email string) ([]Project, error) {
 	role, err := s.effectiveRole(ctx, appIDFromEnv(), email)
 	if err != nil {
 		return nil, err
 	}
-	isAdmin := roleRank(role) >= roleRank("admin")
+	all, err := s.loadAllProjects(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if roleRank(role) >= roleRank("admin") {
+		return all, nil
+	}
+	// Ошибка проверки членства возвращается наружу, а НЕ превращается в «проектов
+	// нет» (так было до 2026-09-21): сбой базы отдавал клиенту пустой список
+	// проектов как правду, плагин затирал им свой кэш — и в форме заявки было
+	// нечего выбрать до следующего удачного pull. Пусть лучше синхронизация
+	// честно откажет: прежний кэш тогда останется на месте.
+	groupIDs, err := s.groupIDsOf(ctx, email)
+	if err != nil {
+		log.Printf("loadVisibleProjects: group membership: %v", err)
+		return nil, err
+	}
+	return visibleProjectsFor(all, email, groupIDs), nil
+}
 
+// loadAllProjects читает справочник проектов целиком (порядок — по id) и
+// заполняет наследуемую группу видимости (см. effectiveProjects).
+func (s *Server) loadAllProjects(ctx context.Context) ([]Project, error) {
 	all := make([]Project, 0, 64)
 	rows, err := s.pool.Query(ctx, `
 SELECT id, COALESCE(parent_id, 0), code, name, description, is_ekn,
@@ -58,7 +150,7 @@ FROM projects ORDER BY id`)
 		var ca, ua time.Time
 		if err := rows.Scan(&p.ID, &p.ParentID, &p.Code, &p.Name, &p.Description,
 			&p.IsEkn, &p.GroupID, &p.OwnerEmail, &p.MailTriggerEkn, &p.MailTriggerSender, &ca, &ua); err != nil {
-			log.Printf("loadVisibleProjects scan: %v", err)
+			log.Printf("loadAllProjects scan: %v", err)
 			continue
 		}
 		p.CreatedAt = ca.Format(time.RFC3339Nano)
@@ -68,65 +160,26 @@ FROM projects ORDER BY id`)
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	return effectiveProjects(all), nil
+}
 
-	if isAdmin {
-		return all, nil
+// groupIDsOf — группы видимости, в которых состоит пользователь (одним запросом
+// вместо проверки на каждый проект).
+func (s *Server) groupIDsOf(ctx context.Context, email string) (map[int64]bool, error) {
+	rows, err := s.pool.Query(ctx, `SELECT group_id FROM group_members WHERE email = $1`, email)
+	if err != nil {
+		return nil, err
 	}
-
-	visible := make([]Project, 0, len(all))
-	byID := make(map[int64]Project, len(all))
-	for _, p := range all {
-		byID[p.ID] = p
-	}
-	// Ошибка проверки членства возвращается наружу, а НЕ превращается в «проект не
-	// виден» (так было до 2026-09-21): сбой базы отдавал клиенту пустой список
-	// проектов как правду, плагин затирал им свой кэш — и в форме заявки было
-	// нечего выбрать до следующего удачного pull. Пусть лучше синхронизация
-	// честно откажет: прежний кэш тогда останется на месте.
-	isVisible := func(p Project) (bool, error) {
-		if p.GroupID == 0 || p.OwnerEmail == email {
-			return true, nil
-		}
-		var member bool
-		if err := s.pool.QueryRow(ctx,
-			`SELECT EXISTS(SELECT 1 FROM group_members WHERE group_id = $1 AND email = $2)`,
-			p.GroupID, email).Scan(&member); err != nil {
-			return false, err
-		}
-		return member, nil
-	}
-	for _, p := range all {
-		ok, err := isVisible(p)
-		if err != nil {
-			log.Printf("loadVisibleProjects member check (project %d): %v", p.ID, err)
+	defer rows.Close()
+	ids := make(map[int64]bool, 8)
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
-		if ok {
-			visible = append(visible, p)
-		}
+		ids[id] = true
 	}
-
-	// Добавляем предков видимых проектов (рекурсивно до корня).
-	seen := make(map[int64]bool, len(visible))
-	for _, p := range visible {
-		seen[p.ID] = true
-	}
-	for _, p := range visible {
-		parent := p.ParentID
-		for parent > 0 && !seen[parent] {
-			if ancestor, ok := byID[parent]; ok {
-				visible = append(visible, ancestor)
-				seen[parent] = true
-				parent = ancestor.ParentID
-			} else {
-				break
-			}
-		}
-	}
-
-	// Сортировка по id, стабильная к порядку добавления предков.
-	sort.Slice(visible, func(i, j int) bool { return visible[i].ID < visible[j].ID })
-	return visible, nil
+	return ids, rows.Err()
 }
 
 func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {
