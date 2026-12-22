@@ -173,25 +173,31 @@ lab-service/AGENTS.md): проверяется владелец заявки И�
   `/api/lab/sync/pull` без ключа 401, `md5` `charts.go` на сервере совпал с локальным
   (`9480f1c271f8886b37b825ac8e566cd6`), в логе паник 0. Откат — тег
   `mailers-lab:pre-chartmu-20261222` (прежний образ `bc64fe603335…`).
-- **IMAP-приём — вход восстановлен, курсор исправлен; папка `LPITrack` пуста, ждёт писем.**
+- **IMAP-приём — вход восстановлен, приём переведён на `INBOX`; служебное письмо пропущено.**
   22.12 09:46 UTC: `.env` `LAB_MAIL_IMAP_SERVER=logic-team.pro` (без `:993`), в
   compose-блок `lab` добавлен `LAB_MAIL_DEFAULT_PROJECT_CODE: ${LAB_MAIL_DEFAULT_PROJECT_CODE:-}`
   (`EML`), `lab` пересоздан; `too many colons in address` ушла. Днём пользователь
-  через UI задал пароль (применён 13:44 UTC, хэш в `.env`/контейнере совпал,
-  `doveadm auth test` — `auth succeeded`) и перенёс папку `LPITrack` в верхний
-  уровень. UI сохранил хост `mail.logic-team.pro` — был TLS-fail (сертификат на
-  `logic-team.pro`); хост исправлен в `.env` и `lab` пересоздан 13:51 UTC. Вход
-  успешен, ошибок нет, `polling logic-team.pro every 2m0s, folders=[LPITrack]`;
-  папка пуста (`messages=0`, `uidnext=1`, `uidvalidity=1796665040`). При первом
-  входе найден и исправлен баг курсора (новый `uid_validity` со старым
-  `last_uid=677` на пустой папке → первое письмо было бы пропущено): курсор
-  сброшен на 0 (бэкап `/tmp/email_ingest_cursor_LPITrack.bak-20261222-1356.txt`,
-  sha256 `a4a7d10a…`), фикс `planIngestBatch` — коммит `1a08eda` (`backend`),
-  выложено 13:59 UTC (образ `304525c046ff…`, откат
-  `mailers-lab:pre-validityfix-20261222`); курсор после циклов
-  `uid_validity=1796665040`, `last_uid=0`. Доставка/фильтр
-  `lpi@tracker.tn.ru → LPITrack` — на стороне владельца почты; новых почтовых
-  заявок после 07.12 нет.
+  через UI задал пароль (применён 13:44 UTC, `doveadm auth test` — `auth succeeded`).
+  UI сохранил хост `mail.logic-team.pro` — был TLS-fail; хост исправлен в `.env`,
+  `lab` пересоздан 13:51 UTC. При первом входе найден и исправлен баг курсора
+  (новый `uid_validity` со старым `last_uid=677` на пустой папке): курсор сброшен
+  на 0 (бэкап `/tmp/email_ingest_cursor_LPITrack.bak-20261222-1356.txt`, sha256
+  `a4a7d10a…`), фикс `planIngestBatch` — коммит `1a08eda`, выложено 13:59 UTC
+  (откат `mailers-lab:pre-validityfix-20261222`). **Почтовый канал — запасной,
+  письма редкие** (для заявителей без доступа к ресурсам СБЕ); ящик
+  `fire-lab@logic-team.pro` ограничен по настройкам (папок/фильтров нет), вся
+  почта идёт в `INBOX`. 22.12 14:13 UTC приём переведён на `INBOX`
+  (`emailIngestFolders=["INBOX"]`, `legacyTypeForFolder("INBOX")="application"`),
+  письма без JSON заявки пропускаются (`classifyIngestMessage` → `skipped`,
+  строка в `email_ingest_processed` с `email_type='skipped'`, `error=''`, без
+  заявки/pending/ошибки, курсор идёт вперёд) — коммит `ee1ff7d` (`backend`),
+  выложено (образ `ecb438e976b1…`, откат `mailers-lab:pre-inbox-20261222`, бэкап
+  `lab-service.bak-inbox-20261222`). Факт на INBOX: одно служебное письмо
+  (`uid=1`, `root@epyur.fvds.ru`, «SBE mailbox check») пропущено, курсор
+  `INBOX | uid_validity=1796665039 | last_uid=1`, ошибок INBOX 0,
+  `pending_results` 0, новых заявок 0; старая строка курсора `LPITrack` оставлена
+  как есть. Текст настроек плагина про «папку LPITrack» не менялся (правка только
+  backend, версия плагина не поднималась).
 - **Плейсхолдер IMAP в плагине — выпущен в 1.1.10 (2026-12-22, `main` `0133568`):**
   подсказка поля «IMAP-сервер» в `src/ui/settings-tab.ts` исправлена на «без порта»
   (`logic-team.pro`, порт 993 добавляется автоматически); правка перенесена на `main`,

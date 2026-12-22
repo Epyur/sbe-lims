@@ -1428,6 +1428,58 @@ docker compose exec lab wget -qO- http://localhost:3000/api/lab/health   # вн�
 
 ## История
 
+### 2026-12-22 (вечер, 3) — приём почты переведён на `INBOX`; письма без JSON заявки пропускаются
+
+- **Почтовый канал — запасной** (прямое уточнение пользователя 22.12): письма
+  сюда приходят крайне редко, путь — для подачи заявок теми, у кого нет доступа
+  к ресурсам СБЕ. Новых мониторингов/сложных фич под редкий поток не делаем.
+- **Ящик `fire-lab@logic-team.pro` ограничен по настройкам** (папок/фильтров
+  нет): вся почта по умолчанию попадает в `INBOX`. Поэтому рабочая папка приёма —
+  `INBOX` (`emailIngestFolders = []string{"INBOX"}` в `email_ingest.go`), без
+  нового env/UI-поля — минимально и обратимо (прежняя папка больше не
+  используется).
+- **Легаси-заявки в `INBOX`:** `legacyTypeForFolder("INBOX")` теперь возвращает
+  `"application"` (как `LPITrack`) — письма трекера без поля `type` разбираются
+  как заявки, метод по-прежнему из `aim_indicator`; явный `type` в письме
+  приоритетнее.
+- **Письма без JSON заявки в теле** (служебные письма, почта других
+  корреспондентов): `classifyIngestMessage` возвращает `typ="skipped"`,
+  `processMessage` пишет одну строку лога
+  `email ingest: INBOX: uid=N пропущено (нет JSON заявки в теле)` и фиксирует
+  строку в `email_ingest_processed` (`email_type='skipped'`, `error=''`,
+  `request_id=NULL`). Заявка/объект/pending не создаются, ошибка не пишется,
+  курсор уходит вперёд (письмо не перечитывается каждый цикл). Записи с JSON,
+  но без `ID`/неизвестным методом по-прежнему дают понятные error-строки в
+  `email_ingest_processed` (мусорных заявок не создают).
+- **Тесты:** `TestEmailIngestPollsOnlyInbox` (папка ровно `INBOX`),
+  `TestLegacyTypeForFolder` (`INBOX` → `application`),
+  `TestClassifyIngestMessageSkipsNonJSON` (не-JSON → `skipped` без ошибки;
+  легаси-заявка в `INBOX` → `application` + метод из `aim_indicator`). До фикса
+  красные, после — зелёные; `gofmt -l` затронутых файлов пуст,
+  `go vet ./...`, `go test -count=1 ./...` — 0.
+- **Коммит/выкладка:** коммит `ee1ff7d` (ветка `backend`, запушен). Бэкап
+  исходников `/opt/mailers/lab-service.bak-inbox-20261222`; тег отката
+  `mailers-lab:pre-inbox-20261222` (прежний образ `304525c046ff…`); новый образ
+  `ecb438e976b1…`; `docker compose build lab` (EXIT 0) и
+  `up -d --force-recreate --no-deps lab` 22.12 14:13 UTC; `Created
+  2026-12-22T14:13:35Z`, `Restarts=0`, health `{"status":"ok"}`, `/sync/pull` без
+  ключа 401, env `LAB_MAIL_IMAP_SERVER=logic-team.pro`/
+  `LAB_MAIL_DEFAULT_PROJECT_CODE=EML`/`LAB_MAIL_ENABLED=true` сохранены, в логе
+  `email ingest: enabled, polling logic-team.pro every 2m0s, folders=[INBOX]`.
+- **Факт на реальном INBOX (14:13:36 UTC):** в ящике одно служебное письмо
+  (`uid=1`, `root@epyur.fvds.ru`, «SBE mailbox check», 07.12 19:00 UTC; писем-заявок
+  нет). Лог: `INBOX: uid=1 пропущено (нет JSON заявки в теле)` и
+  `INBOX uid 0→1 (диапазон 1..1, писем 1, новых 1)`. БД: `email_ingest_cursor`
+  `INBOX | uid_validity=1796665039 | last_uid=1`; `email_ingest_processed`
+  `email_type=skipped`, `error=''`; ошибок INBOX 0, `email_ingest_pending_results`
+  0, новых заявок 0. Старая строка курсора `LPITrack | uid_validity=1796665040 |
+  last_uid=0` оставлена как есть (не мешает, не удалялась). Дедуп по
+  `Message-ID`/`external_id` общий — старые 670 записей `LPITrack` не конфликтуют
+  с новыми письмами INBOX.
+- Примечание: текст настроек плагина sbe-lims (подсказка тумблера «опрос папки
+  LPITrack») остаётся прежним — правка только backend, версия плагина не
+  поднималась и не выкладывалась.
+
 ### 2026-12-22 (вечер, 2) — курсор IMAP: сброс при смене UIDVALIDITY на пустой папке; вход в ящик восстановлен
 
 **Баг курсора (найден при первом успешном входе в `fire-lab@logic-team.pro`).**
