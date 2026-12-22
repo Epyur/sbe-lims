@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"image/png"
 	"math"
+	"sync"
 	"testing"
 )
 
@@ -307,6 +309,43 @@ func TestRenderChartWithTitleAndLabelsDoesNotFail(t *testing.T) {
 	}
 	if len(png) == 0 {
 		t.Errorf("got empty PNG bytes")
+	}
+}
+
+// TestRenderChartConcurrentSafe — графики рендерятся из разных горутин одновременно
+// (HTTP-карточка/протокол/отчёт из воркеров писем и Telegram). font.Face из x/image
+// не потокобезопасна, поэтому общий chartFace нельзя использовать без синхронизации;
+// 17.12.2026 это давало паники в drawText/LoadGlyph. Запускать с -race.
+func TestRenderChartConcurrentSafe(t *testing.T) {
+	series := []chartSeries{
+		{Name: "Канал 1", X: []float64{0, 10, 20, 30}, Y: []float64{20, 100, 500, 900}},
+		{Name: "Производная", X: []float64{0, 10, 20, 30}, Y: []float64{0, 8, 30, 40}, Y2: true},
+	}
+	const workers = 16
+	const iterations = 10
+	errCh := make(chan error, workers*iterations)
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < iterations; i++ {
+				pngBytes, err := renderChart("line", "Заголовок графика", "Время, с", "Температура, °C", "°C/с", series, chartAxisOverrides{})
+				if err != nil {
+					errCh <- err
+					return
+				}
+				if len(pngBytes) == 0 {
+					errCh <- errors.New("пустой PNG")
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Errorf("renderChart (конкурентно): %v", err)
 	}
 }
 

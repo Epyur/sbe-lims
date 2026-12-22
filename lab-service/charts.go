@@ -13,6 +13,7 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"sync"
 
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/image/font"
@@ -62,6 +63,13 @@ var chartPalette = []color.RGBA{chartRed, chartBlue, chartGreen, chartOrange, ch
 // процесса; panic здесь означало бы, что встроенный в бинарник шрифт повреждён —
 // в норме не происходит, это не пользовательский ввод.
 var chartFace font.Face
+
+// chartMu сериализует рендеры: chartFace из x/image не потокобезопасна (внутри
+// Face общий буфер глифов sfnt), а renderChart вызывается одновременно из разных
+// горутин (HTTP-карточка/протокол/отчёт из воркеров писем и Telegram) — без
+// мьютекса sfnt.LoadGlyph падал с index out of range (17.12.2026). Все обращения
+// к chartFace идут только из renderChart.
+var chartMu sync.Mutex
 
 func init() {
 	parsed, err := opentype.Parse(goregular.TTF)
@@ -318,6 +326,8 @@ func resolveAxisTicks(dataMin, dataMax float64, spec chartAxisSpec, fits func(ti
 // renderChart строит PNG-график из серий. chartType: line|scatter|bar. y2Label — подпись
 // правой оси, пусто — если вторых осей нет ни у одной серии.
 func renderChart(chartType, title, xLabel, yLabel, y2Label string, series []chartSeries, axisOverride chartAxisOverrides) ([]byte, error) {
+	chartMu.Lock()
+	defer chartMu.Unlock()
 	// границы: X общий для всех серий (одни единицы по X, см. Y2 выше), Y — раздельно
 	// для основной и второй оси.
 	minX, maxX := math.Inf(1), math.Inf(-1)
