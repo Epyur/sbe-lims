@@ -172,8 +172,13 @@ lab_operator/lab_admin/владелец. Не трогали: эндпоинт �
 
 Проверено: `npx tsc --noEmit` EXIT=0, `npm run build` OK; новая строка подсказки
 и текст новости присутствуют в собранном `main.js` (в экранированном `\uXXXX` виде).
-**Выкладка ожидает подтверждения пользователя**: коммит, пуш и самораздача
-(`lims_selfhost.sh sbe-lims`) ещё не выполнялись, хэши/точки выпуска — после неё.
+**Выложено 2026-12-22** (самораздача, `lims_selfhost.sh sbe-lims`): manifest sha256
+`c47fefa3…`, main.js `b42af336…`, styles.css `289f3118…` (стили не менялись с
+1.1.2); `registry_file_overrides` обновлён (`uploadedAt` `2026-12-22T10:39:51Z`),
+базовый `www/registry.json` и git-копия реестра — 1.1.10 (бэкап
+`www/registry.json.bak_release_lims_1.1.10`). `/registry.json` и все три файла по
+https совпали с локальной сборкой. Точки выпуска: `main` `0133568`, `backend`
+`088a81f`; реестр `sbe-apstore-registry` `e04cb8a`.
 
 ## 1.1.9 — таблицы оборудования и СИ в протоколе (2026-12-10)
 
