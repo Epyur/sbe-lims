@@ -1428,6 +1428,29 @@ docker compose exec lab wget -qO- http://localhost:3000/api/lab/health   # вн�
 
 ## История
 
+### 2026-12-22 (вечер) — проверка Telegram failed-10 и `/api/lab/dashboard` (только чтение/доки, код не менялся)
+
+- **Telegram:** `telegram_notify_outbox` на 22.12: `sent` 185, `superseded` 11,
+  `failed` 10 (27–30.11, `ECONNREFUSED`/502 прокси; после 30.11 — 89 успешных
+  отправок, новых failed 0, последняя 22.12 07:57 UTC). Воркер
+  `runTelegramNotifyOnce` выбирает только `status='pending'`; `nextAttemptStatus`
+  после `attempts+1 >= 10` ставит `failed` навсегда; фоновой чистки/ретрая
+  `failed` нет (осознанно, не баг); `uq_tg_outbox_live` (`pending`/`sent`)
+  `failed` не держит. 4 `failed` — `completed` (1647, 1648, 1651, 1663; темы
+  /2032 и /10), их можно переотправить вручную (`status='pending', attempts=0`
+  после бэкапа; текст+DOCX, дублей нет); 6 — `created` (1712–1717, тема /37,
+  заявки уже закрыты 02–11.12, `completed` отправлены) — не переотправлять.
+  Правило «правило позже заявки не досылает задним числом» (запись 01.12) —
+  осознанное ограничение (`handlePutTelegramRules` ничего не рассылает);
+  возможная фича — проход по открытым заявкам при сохранении правил (сейчас
+  1 такая заявка, 590 закрытых — риск спама), только по решению. Код не менялся.
+- **`GET /api/lab/dashboard`:** маршрут `main.go:289`, хендлер `dashboard.go`,
+  схема `static/openapi.yaml:1725`; Go-тестов нет; потребителей 0 (проверено
+  grep по `sbe-lims`, `sbe-requests`, `sbe-lims-mobile`, `sbe_web_2`,
+  `sbe-dashboards`; `sbe-dashboards` берёт `/requests` и `/requests/search`).
+  Оставлен зарезервированным/неиспользуемым (не удалять), код не менялся.
+  Подробности — `sbe-lims/AGENTS.md`, «Актуализация 22.12.2026».
+
 ### 2026-12-22 — устранена гонка `chartFace`; исправлена конфигурация приёма почты (блокер — вход в ящик)
 
 **Гонка `chartFace` (паники 17.12 в отчётах/протоколах).**
