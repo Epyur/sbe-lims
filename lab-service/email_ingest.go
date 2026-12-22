@@ -343,6 +343,18 @@ func nextIngestBatch(uidValidity, uidNext, storedValidity, lastUID, batchSize ui
 	return from, to, true
 }
 
+// planIngestBatch — решение одного цикла для папки: диапазон UID и актуальный
+// last_uid для сохранения в курсоре. Вынесено из processFolder чистой функцией,
+// чтобы ветки курсора (в т.ч. смена UIDVALIDITY на пустой папке) тестировались
+// без IMAP и БД.
+func planIngestBatch(hasCursor bool, uidValidity, uidNext, storedValidity, lastUID, batchSize uint32) (from, to uint32, ok bool, cursorLastUID uint32) {
+	if hasCursor && storedValidity != uidValidity {
+		lastUID = 0
+	}
+	from, to, ok = nextIngestBatch(uidValidity, uidNext, storedValidity, lastUID, batchSize)
+	return from, to, ok, lastUID
+}
+
 // advanceCursor — до какого UID двигать курсор. Двигаемся только по
 // непрерывному префиксу писем, доведённых до записи в email_ingest_processed:
 // письмо, которое не удалось записать (сбой БД, оборванная сессия), остаётся
@@ -418,7 +430,10 @@ func (s *Server) processFolder(ctx context.Context, c *client.Client, cfg *email
 	if hasCursor {
 		storedValidity, lastUID = cur.uidValidity, cur.lastUID
 	}
-	from, to, ok := nextIngestBatch(mbox.UidValidity, mbox.UidNext, storedValidity, lastUID, emailIngestBatchSize)
+	from, to, ok, cursorLastUID := planIngestBatch(hasCursor, mbox.UidValidity, mbox.UidNext, storedValidity, lastUID, emailIngestBatchSize)
+	// При смене UIDVALIDITY план обнуляет курсор — важно и для пустой папки,
+	// где пачки нет и сохраняется именно это значение.
+	lastUID = cursorLastUID
 	if !ok {
 		return s.saveIngestCursor(ctx, folder, mbox.UidValidity, lastUID)
 	}

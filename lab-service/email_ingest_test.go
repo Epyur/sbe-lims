@@ -675,6 +675,48 @@ func TestNextIngestBatch(t *testing.T) {
 	}
 }
 
+// Смена UIDVALIDITY на пустой папке (первый цикл нового ящика): старый
+// last_uid (677) не должен сохраняться с новой uid_validity, иначе первое
+// письмо с UID 1 навсегда останется за курсором.
+func TestPlanIngestBatchValidityChangeEmptyFolderResetsCursor(t *testing.T) {
+	const (
+		oldValidity = 1746279015
+		newValidity = 1796665040
+		oldLastUID  = 677
+	)
+	// Цикл 1: курсор от старого ящика, папка новая и пуста (UIDNEXT=1).
+	from, to, ok, cursorLast := planIngestBatch(true, newValidity, 1, oldValidity, oldLastUID, 200)
+	if ok {
+		t.Fatalf("пустая папка: ok=true (from=%d to=%d), want false", from, to)
+	}
+	if cursorLast != 0 {
+		t.Fatalf("после смены UIDVALIDITY на пустой папке в курсор должно сохраниться last_uid=0, получено %d", cursorLast)
+	}
+	// Цикл 2: курсор уже с новой validity и last_uid=0 — папка всё ещё пуста.
+	if _, _, ok, cursorLast = planIngestBatch(true, newValidity, 1, newValidity, 0, 200); ok || cursorLast != 0 {
+		t.Fatalf("повторный пустой цикл: ok=%v cursorLast=%d, want false и 0", ok, cursorLast)
+	}
+	// Цикл 3: пришло первое письмо (UID 1, UIDNEXT=2) — оно читается с UID 1.
+	from, to, ok, cursorLast = planIngestBatch(true, newValidity, 2, newValidity, 0, 200)
+	if !ok || from != 1 || to != 1 || cursorLast != 0 {
+		t.Fatalf("первое письмо: from=%d to=%d ok=%v cursorLast=%d, want 1..1 true 0", from, to, ok, cursorLast)
+	}
+	// Смена UIDVALIDITY на НЕпустой папке: читаем с UID 1, старый курсор не сохраняется.
+	from, to, ok, cursorLast = planIngestBatch(true, newValidity, 50, oldValidity, oldLastUID, 200)
+	if !ok || from != 1 || to != 49 || cursorLast != 0 {
+		t.Fatalf("непустая папка после смены UIDVALIDITY: from=%d to=%d ok=%v cursorLast=%d, want 1..49 true 0", from, to, ok, cursorLast)
+	}
+	// Обычное продолжение: валидность та же — last_uid сохраняется как был.
+	from, to, ok, cursorLast = planIngestBatch(true, newValidity, 150, newValidity, 100, 200)
+	if !ok || from != 101 || to != 149 || cursorLast != 100 {
+		t.Fatalf("обычное продолжение: from=%d to=%d ok=%v cursorLast=%d, want 101..149 true 100", from, to, ok, cursorLast)
+	}
+	// Курсора ещё нет (первый запуск): пустая папка — сохраняем 0.
+	if _, _, ok, cursorLast = planIngestBatch(false, newValidity, 1, 0, 0, 200); ok || cursorLast != 0 {
+		t.Fatalf("без курсора: ok=%v cursorLast=%d, want false и 0", ok, cursorLast)
+	}
+}
+
 // advanceCursor — до какого UID двигать курсор по непрерывному префиксу писем,
 // доведённых до записи в дедуп. Непрерывность важна: письмо, которое не удалось
 // записать, обязано остаться за курсором и повториться на следующем цикле.
