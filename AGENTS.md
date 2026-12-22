@@ -117,7 +117,7 @@ raw-имя письма — системное. `additional_info`/`substrate`/`m
 | **superadmin** | `lab_permissions` (новая, выше admin) | Создание лабораторий, назначение admin/superadmin. Видит все лаборатории | ✅ реализовано (сервер) |
 | **admin** | `lab_permissions` (существующая) | Видит все лаборатории | ✅ (создание лабораторий у admin забрано — теперь только superadmin) |
 | **editor / viewer** | `lab_permissions` (существующие, app-level) | Базовые app-level способности | не менялось |
-| **lab_admin** | `lab_members` (per-lab) | *Задумано*: управляет своей лабораторией (добавляет участников, правит методы, назначает админов) | ⚠️ **не реализовано** — сервер сейчас не отличает `lab_admin` от `lab_operator` (оба дают только запись результатов через `requireLabAccess`); делегированные полномочия внутри своей лабы без app-level admin — отдельная задача авторизации по ресурсу, не сделана |
+| **lab_admin** | `lab_members` (per-lab) | Управляет своей лабораторией: сотрудники (`POST/DELETE /lab-members`, включая назначение `lab_admin`), методы (`POST /methods`, `PATCH/DELETE /methods/{id}` в своих лабах), поля своей лабы (`PATCH /labs/{id}`), настройки уведомлений оборудования; в Kanban — права руководителя лабы | ✅ реализовано (2026-08-24; 2026-09-04 — настройки лабы) — `requireLabAdminOf/Any/All/requireAnyLabAdmin` в `lims_refs.go` (app-admin+ или `lab_admin` нужной лабы/лаб), используются в `references.go` (PATCH лабы, создание/удаление методов), `lims_refs.go` (lab-members, PATCH/DELETE методов), `equipment_notify.go` (настройки уведомлений); route-гейты методов/сотрудников/настроек ослаблены до `editor` с проверкой внутри; см. lab-service/AGENTS.md, записи 2026-08-24 и 2026-09-04 |
 | **lab_operator** (испытатель) | `lab_members` (per-lab) | Проводит испытания, вносит данные | ✅ (`requireLabAccess`, как было) |
 | **lab_auditor** | `lab_members` (новая, per-lab) | Доступ ко всем разделам своей лаборатории, только чтение | ✅ реализовано (`requireLabRead`: результаты/графики/протокол читает, писать не может) |
 
@@ -129,12 +129,10 @@ raw-имя письма — системное. `additional_info`/`substrate`/`m
 `lims-view.ts` учитывают `superadmin`; `settings-tab.ts` (оба — sbe-lims и sbe-requests)
 пускают superadmin к панели прав и добавляют `lab_auditor`/`superadmin` в списки ролей.
 
-⚠️ **Известный пробел, не исправлен**: `POST /requests/{id}/status` проверяет только
-видимость заявки (`requestVisible`), не write-право — теоретически статус может
-сменить любой, кому заявка видна (например, участник группы), не только
-lab_operator/lab_admin/владелец. Не трогали: эндпоинт общий с sbe-requests, а
-правильная политика («кто должен мочь менять статус») не зафиксирована ни в одной
-спеке — фикс без явного решения рисковал бы регрессией у обоих потребителей.
+✅ **Бывший пробел `POST /requests/{id}/status` закрыт 2026-08-26** (см.
+lab-service/AGENTS.md): проверяется владелец заявки ИЛИ `requireLabAccess`
+(lab_operator/lab_admin/app-admin+ этой лабы); раньше проверялась только видимость
+(`requestVisible`).
 
 ## Правила
 
@@ -153,6 +151,56 @@ lab_operator/lab_admin/владелец. Не трогали: эндпоинт �
   «выше/ниже», «больше/меньше», «максимальное/минимальное». Пример: DSL-функции
   `min_grade`/`max_grade` (не `worst_grade`/`best_grade`), агрегация правил
   классификации `none`/`avg`/`min`/`max` (не `best`/`worst`).
+
+## Состояние на 2026-12-22 (lab-service, ветка `backend`; версия плагина не поднимается)
+
+Основание: план `docs/superpowers/plans/2026-12-22-lims-state-actualization-and-action-plan.md`
+(разведка 22.12.2026: чтение кода/сервера + read-only SQL по живой БД `lab`).
+
+- **Гонка `chartFace` (паники 17.12 в отчётах/протоколах) — исправлено и выложено 22.12.**
+  `charts.go`: `chartFace` (`font.Face` из `x/image`, не потокобезопасна) использовался
+  из `renderChart` одновременно HTTP-запросами и фоновыми воркерами (письма, Telegram);
+  17.12 — 2 паники `handleGetReport → reportDocx → renderBlockChartDocx → renderChart →
+  drawText` (`sfnt.LoadGlyph`, `index out of range`/`slice bounds`, заявка 1678).
+  Добавлены `chartMu sync.Mutex` и `Lock`/`defer Unlock` в начале `renderChart` (все
+  обращения к `chartFace` — только внутри `renderChart`). Тест `charts_test.go`
+  `TestRenderChartConcurrentSafe` (16 горутин × 10 рендеров): до правки падал паникой
+  `slice bounds out of range` и ловил data race под `-race`, после — зелёный (`gofmt`
+  изменённых файлов пуст, `go vet ./...`, `go test -count=1 ./...`, `-race` в
+  `golang:1.24`). Коммит `backend` `dc85e3a` (запушен), выложено 22.12 13:00 MSK
+  (10:00 UTC): образ `eb95f0e271f2…`, `up -d --force-recreate --no-deps lab`,
+  `CREATED 2026-12-22T10:00:12Z`, `Restarts=0`, health `{"status":"ok"}`,
+  `/api/lab/sync/pull` без ключа 401, `md5` `charts.go` на сервере совпал с локальным
+  (`9480f1c271f8886b37b825ac8e566cd6`), в логе паник 0. Откат — тег
+  `mailers-lab:pre-chartmu-20261222` (прежний образ `bc64fe603335…`).
+- **IMAP-приём — конфигурация исправлена (Этап 0), текущий блокер — аутентификация.**
+  `.env`: `LAB_MAIL_IMAP_SERVER=logic-team.pro` (без `:993` — порт добавляет код); в
+  compose-блок `lab` добавлен `LAB_MAIL_DEFAULT_PROJECT_CODE: ${LAB_MAIL_DEFAULT_PROJECT_CODE:-}`
+  (значение `EML` из `.env`); контейнер `lab` пересоздан 22.12 09:46 UTC. Ошибка
+  `too many colons in address` ушла, в логе `email ingest: enabled, polling
+  logic-team.pro every 2m0s, folders=[LPITrack]`. **Блокер:** цикл падает с
+  `email ingest: cycle: login: Authentication failed` для `fire-lab@logic-team.pro`
+  (пароль в `.env` Dovecot не принимает); по `doveadm` папка `LPITrack` пуста
+  (`messages=0`, `uidnext=1`, `uidvalidity=1796665040`). Нужна проверка
+  пароля/доставки/фильтра владельцем почты.
+- **Плейсхолдер IMAP в плагине:** подсказка поля «IMAP-сервер» в
+  `src/ui/settings-tab.ts` исправлена на «без порта» (собран `main.js`) — правка лежит
+  в рабочем дереве, **не закоммичена и не выпущена**.
+- **Числа по живой БД на 22.12 (read-only SQL):** заявок 806 (completed 750, new 55,
+  processing 1); completed без единой серии — 87 (79 с `external_id`, 10 свежих с
+  01.09.2026; разбор — этап 2.3 плана), всего без серий 143 (= 87 completed + 55 new +
+  1 processing); new старше 30 дней — 19 (созданы 12.11–21.11.2026, без исполнителя);
+  без проекта — 7 (id 1537, 1599, 1638, 1650, 1705, 1706, 1707, номера `0-…`);
+  с `external_id` — 587; Telegram `failed` — 10 (27–30.11, `ECONNREFUSED` прокси;
+  после 30.11 новых failed 0).
+- **Бэкапы:** `backup.sh` починен 21.12 — оба способа ложного `Backup OK` закрыты;
+  22.12 02:30 `Backup OK (17/17 dbs, off-site copies ok: 2/2)`, verify 05:00
+  `restore OK` (806=806).
+- **Калибровка (долг п.5 записи 27.10):** `resolveExperimentDate`
+  (`lab-service/calibration_curve.go:98-115`) читает только `requests.exp_date`
+  (2 из 806) и падает в `time.Now()`, тогда как `values.exp_date` есть у 1849 из 2389
+  серий (WP3b), а `protocol_equipment.go` берёт дату по приоритету `values.exp_date` →
+  `requests.exp_date` → `created_at`. Расхождение источников даты, не исправлено.
 
 ## 1.1.9 — таблицы оборудования и СИ в протоколе (2026-12-10)
 
@@ -339,7 +387,9 @@ request is sent back for rework and closed again — **the second message never 
 выполнены.**
 
 1. ~~**Бэкап базы `lab` фактически отсутствует (самое срочное).**~~ —
-   **infrastructure part closed 2026-10-29; restore rehearsal still pending** (off-hours).
+   **закрыто: инфраструктура и restore rehearsal — 2026-10-29, `backup.sh` починен
+   21.12** (на 22.12: `Backup OK (17/17 dbs, off-site copies ok: 2/2)`, verify
+   `restore OK`, 806=806).
    Before 2026-10-29: the host backup script dumped **only** `mailers`, `lab` was not in
    the script; the S3 push had been failing since late August (`s3.firstvds.ru` did not
    resolve, and the `rclone.conf` key pair got `403 AccessDenied` on `firsts3.ru`); no
@@ -394,6 +444,11 @@ request is sent back for rework and closed again — **the second message never 
      (script plus cron) and the destination list duplicated across push and rotation.
      `shellcheck` is available neither locally nor on the host, and `crapper`/`dryer` do not
      parse bash — the review is a manual reading, not a tool run.
+   - **2026-12-21 — `backup.sh` починен:** оба способа ложного `Backup OK` из ревью
+     выше закрыты (ошибки `docker exec`/`pg_dump` ловятся и дают `Backup FAILED`,
+     успех push проверяется по размеру копий, а не только по числу объектов);
+     22.12 02:30 `Backup OK (17/17 dbs, off-site copies ok: 2/2)`, verify 05:00
+     `restore OK` (806=806).
 2. **`email_ingest_pending_results` раздулась до 250 МБ из ~266 МБ всей базы**
    (172 строки, все — с фото в base64, до 6,7 МБ на строку; 236 МБ в
    `attachments`). Причины: (а) повторы — 55 уникальных `external_id` из 172 строк;
@@ -421,6 +476,12 @@ request is sent back for rework and closed again — **the second message never 
    (28.08.2026) это безвредно, но вторая калибровка начнёт применяться и к старым
    испытаниям при пересчёте. Правка: заполнять дату испытания на заявке в
    `YYYY-MM-DD` (или передавать дату серии).
+   **Уточнение 22.12.2026 (по коду):** `resolveExperimentDate`
+   (`calibration_curve.go:98-115`) читает только `requests.exp_date` (заполнен у
+   2 из 806 заявок) и при пустом/неформате падает в `time.Now()`; при этом
+   `values.exp_date` есть у 1849 из 2389 серий (WP3b), а `protocol_equipment.go`
+   берёт дату по приоритету `values.exp_date` → `requests.exp_date` →
+   `created_at`. Это расхождение источников даты, а не только незаполненное поле.
 6. **Метод ГГ: пустая итоговая группа горючести при непустом остальном расчёте.**
    Заявка 1443 (28.09.2026): в единственной серии `temp_of_smog = ""` (каналы
    `tp1…tp4_smog` тоже пустые, `smoke_temp_curve` нет). Цепочка

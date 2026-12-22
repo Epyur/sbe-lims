@@ -1428,6 +1428,57 @@ docker compose exec lab wget -qO- http://localhost:3000/api/lab/health   # вн�
 
 ## История
 
+### 2026-12-22 — устранена гонка `chartFace`; исправлена конфигурация приёма почты (блокер — вход в ящик)
+
+**Гонка `chartFace` (паники 17.12 в отчётах/протоколах).**
+- Причина: `charts.go` — глобальный `chartFace font.Face`, создаётся в `init()`;
+  в `x/image` `font.Face` не потокобезопасна (общий буфер глифов `sfnt`).
+  `renderChart` вызывается одновременно из HTTP (`handleChart`,
+  `handleCalibrationCurveChart`, протокол, `handleGetReport`/`handleRegenerateReport`)
+  и фоновых воркеров (вложения писем, Telegram). 17.12 в проде 2 паники
+  `handleGetReport → reportDocx → renderBlockChartDocx → renderChart → drawText`
+  (`sfnt.LoadGlyph`, `index out of range`/`slice bounds out of range`, заявка 1678).
+- Правка минимальная: `var chartMu sync.Mutex` в `charts.go`, `Lock`/`defer Unlock`
+  в начале `renderChart`; все обращения к `chartFace` (`chartTextWidth`,
+  `drawVerticalText`, `drawText`/`drawTextCentered`, через `drawLegendCaption`) —
+  только из `renderChart`. Других изменяемых глобальных буферов в `charts.go` нет.
+- Тест (сначала красный): `charts_test.go` `TestRenderChartConcurrentSafe` — 16
+  горутин × 10 рендеров. До правки локально падал паникой `slice bounds out of
+  range [102:91]` в `drawText` (`charts.go:638`), в `golang:1.24` под `-race` —
+  data race в `sfnt.LoadGlyph`/`opentype.Face.Glyph`; после правки — зелёный.
+- Проверки: `gofmt -l charts.go charts_test.go` пуст (вне области — давний
+  `pending_decision.go`), `go vet ./...`, `go test -count=1 ./...` — 0;
+  `go test -race -run TestRenderChartConcurrentSafe` в `golang:1.24` — `ok`.
+- Выложено 22.12 13:00 MSK (10:00 UTC), коммит `dc85e3a` (ветка `backend`,
+  запушен): бэкап исходников — `/opt/mailers/lab-service.bak`, образ
+  `eb95f0e271f2…`, тег отката `mailers-lab:pre-chartmu-20261222` (прежний
+  `bc64fe603335…`), `docker compose up -d --force-recreate --no-deps lab`
+  (остальные контейнеры не пересоздавались), `CREATED 2026-12-22T10:00:12Z`,
+  `Restarts=0`, health `{"status":"ok"}`, `/api/lab/sync/pull` без ключа 401,
+  `md5` `charts.go` на сервере = `9480f1c271f8886b37b825ac8e566cd6` (локальный),
+  паник в логе 0. Версия плагина не поднималась.
+
+**Приём почты — конфигурация исправлена, блокер — аутентификация.**
+- Операционные правки Этапа 0 (не код): в `/opt/mailers/.env`
+  `LAB_MAIL_IMAP_SERVER=logic-team.pro` (без `:993` — порт добавляет
+  `email_ingest.go`), в compose-блок `lab` добавлен
+  `LAB_MAIL_DEFAULT_PROJECT_CODE: ${LAB_MAIL_DEFAULT_PROJECT_CODE:-}` (`EML` уже в
+  `.env`); контейнер `lab` пересоздан 22.12 09:46 UTC. Ошибка
+  `too many colons in address` ушла; в логе `email ingest: enabled, polling
+  logic-team.pro every 2m0s, folders=[LPITrack]`.
+- Текущий блокер: `email ingest: cycle: login: Authentication failed` для
+  `fire-lab@logic-team.pro` (пароль в `.env` не принимает Dovecot); по `doveadm`
+  папка `LPITrack` пуста (`messages=0`, `uidnext=1`, `uidvalidity=1796665040`).
+  Письма не разбираются, пока владелец почты не проверит пароль/доставку/фильтр.
+- Остальные факты состояния 22.12 (долги, бэкапы, числа БД) — в
+  `sbe-lims/AGENTS.md`, раздел «Состояние на 2026-12-22».
+
+**Уточнение по долгу п.5 (дата калибровки).** `resolveExperimentDate`
+(`calibration_curve.go:98-115`) читает только `requests.exp_date` (2 из 806) и
+падает в `time.Now()`, тогда как `values.exp_date` есть у 1849 из 2389 серий, а
+`protocol_equipment.go` берёт дату по приоритету `values.exp_date` →
+`requests.exp_date` → `created_at`; не исправлялось.
+
 ### 2026-12-10 — закрытый проект больше не виден по цепочке предков (`GET /projects`, `sync/pull`)
 
 Живая жалоба: `fireservice@tn.ru` (`viewer` приложения `lab`, ни в одной группе
