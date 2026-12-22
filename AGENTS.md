@@ -173,16 +173,25 @@ lab-service/AGENTS.md): проверяется владелец заявки И�
   `/api/lab/sync/pull` без ключа 401, `md5` `charts.go` на сервере совпал с локальным
   (`9480f1c271f8886b37b825ac8e566cd6`), в логе паник 0. Откат — тег
   `mailers-lab:pre-chartmu-20261222` (прежний образ `bc64fe603335…`).
-- **IMAP-приём — конфигурация исправлена (Этап 0), текущий блокер — аутентификация.**
-  `.env`: `LAB_MAIL_IMAP_SERVER=logic-team.pro` (без `:993` — порт добавляет код); в
+- **IMAP-приём — вход восстановлен, курсор исправлен; папка `LPITrack` пуста, ждёт писем.**
+  22.12 09:46 UTC: `.env` `LAB_MAIL_IMAP_SERVER=logic-team.pro` (без `:993`), в
   compose-блок `lab` добавлен `LAB_MAIL_DEFAULT_PROJECT_CODE: ${LAB_MAIL_DEFAULT_PROJECT_CODE:-}`
-  (значение `EML` из `.env`); контейнер `lab` пересоздан 22.12 09:46 UTC. Ошибка
-  `too many colons in address` ушла, в логе `email ingest: enabled, polling
-  logic-team.pro every 2m0s, folders=[LPITrack]`. **Блокер:** цикл падает с
-  `email ingest: cycle: login: Authentication failed` для `fire-lab@logic-team.pro`
-  (пароль в `.env` Dovecot не принимает); по `doveadm` папка `LPITrack` пуста
-  (`messages=0`, `uidnext=1`, `uidvalidity=1796665040`). Нужна проверка
-  пароля/доставки/фильтра владельцем почты.
+  (`EML`), `lab` пересоздан; `too many colons in address` ушла. Днём пользователь
+  через UI задал пароль (применён 13:44 UTC, хэш в `.env`/контейнере совпал,
+  `doveadm auth test` — `auth succeeded`) и перенёс папку `LPITrack` в верхний
+  уровень. UI сохранил хост `mail.logic-team.pro` — был TLS-fail (сертификат на
+  `logic-team.pro`); хост исправлен в `.env` и `lab` пересоздан 13:51 UTC. Вход
+  успешен, ошибок нет, `polling logic-team.pro every 2m0s, folders=[LPITrack]`;
+  папка пуста (`messages=0`, `uidnext=1`, `uidvalidity=1796665040`). При первом
+  входе найден и исправлен баг курсора (новый `uid_validity` со старым
+  `last_uid=677` на пустой папке → первое письмо было бы пропущено): курсор
+  сброшен на 0 (бэкап `/tmp/email_ingest_cursor_LPITrack.bak-20261222-1356.txt`,
+  sha256 `a4a7d10a…`), фикс `planIngestBatch` — коммит `1a08eda` (`backend`),
+  выложено 13:59 UTC (образ `304525c046ff…`, откат
+  `mailers-lab:pre-validityfix-20261222`); курсор после циклов
+  `uid_validity=1796665040`, `last_uid=0`. Доставка/фильтр
+  `lpi@tracker.tn.ru → LPITrack` — на стороне владельца почты; новых почтовых
+  заявок после 07.12 нет.
 - **Плейсхолдер IMAP в плагине — выпущен в 1.1.10 (2026-12-22, `main` `0133568`):**
   подсказка поля «IMAP-сервер» в `src/ui/settings-tab.ts` исправлена на «без порта»
   (`logic-team.pro`, порт 993 добавляется автоматически); правка перенесена на `main`,

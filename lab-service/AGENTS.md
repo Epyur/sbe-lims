@@ -1428,6 +1428,62 @@ docker compose exec lab wget -qO- http://localhost:3000/api/lab/health   # вн�
 
 ## История
 
+### 2026-12-22 (вечер, 2) — курсор IMAP: сброс при смене UIDVALIDITY на пустой папке; вход в ящик восстановлен
+
+**Баг курсора (найден при первом успешном входе в `fire-lab@logic-team.pro`).**
+- После переезда на `logic-team.pro` и создания верхнеуровневой папки `LPITrack`
+  (пуста: `UIDNEXT=1`, `UIDVALIDITY=1796665040`) первый цикл записал в
+  `email_ingest_cursor` новую `uid_validity=1796665040`, но **старый `last_uid=677`**
+  от прежнего ящика (`1746279015`, 677). Причина: в `processFolder`
+  `nextIngestBatch` обнуляет `lastUID` только в своей локальной копии, а при
+  пустой папке (`ok=false`) `processFolder` сохранял внешний `lastUID` (677).
+  Последствие: первое письмо с UID 1 молча пропускалось бы (`storedValidity ==
+  uidValidity`, `lastUID >= maxUID` → `ok=false`).
+- **Сброс курсора (операционно, по команде пользователя):** бэкап строки —
+  `/tmp/email_ingest_cursor_LPITrack.bak-20261222-1356.txt` (54 B,
+  sha256 `a4a7d10aa1c068f75d4833d61f23d432b7a2da0d15b57b77b4310b0635e6b493`,
+  локальная копия — `%TEMP%\opencode\email_ingest_cursor_LPITrack.bak-20261222-1356.txt`),
+  содержимое `LPITrack|1796665040|677|2026-12-22 13:53:36.425153+00`;
+  `BEGIN; UPDATE email_ingest_cursor SET last_uid=0 WHERE folder='LPITrack'; COMMIT;`
+  (`ON_ERROR_STOP=1`) — read-back `uid_validity=1796665040`, `last_uid=0`.
+  Цикл 13:55:36 UTC значение не вернул обратно (валидность уже новая).
+- **Фикс кода (`email_ingest.go`):** cursor-решение вынесено в чистую функцию
+  `planIngestBatch(hasCursor, uidValidity, uidNext, storedValidity, lastUID, batchSize)
+  (from, to, ok, cursorLastUID)` — при смене `UIDVALIDITY` обнуляет `lastUID` ДО
+  `nextIngestBatch` и возвращает его как `cursorLastUID`; `processFolder` сохраняет
+  именно его (в т.ч. в ветке `ok=false` для пустой папки). Остальные ветки
+  cursor-логики не менялись.
+- **Тест:** `TestPlanIngestBatchValidityChangeEmptyFolderResetsCursor`
+  (`email_ingest_test.go`) — смена UIDVALIDITY на пустой папке → в курсор 0;
+  повторный пустой цикл; приход первого письма UID 1 → читается `1..1`; смена на
+  непустой папке → чтение с 1; обычное продолжение; отсутствие курсора. До фикса
+  красный (`получено 677` вместо `0`), после — зелёный. Проверки: `gofmt -l`
+  затронутых файлов пуст (`pending_decision.go` — давний, не трогался),
+  `go vet ./...`, `go test -count=1 ./...` — 0.
+- **Коммит/выкладка:** коммит `1a08eda` (ветка `backend`, запушен). Бэкап исходников
+  `/opt/mailers/lab-service.bak-validityfix-20261222`; тег отката
+  `mailers-lab:pre-validityfix-20261222` (прежний образ `eb95f0e271f2…`); сборка
+  и `docker compose up -d --force-recreate --no-deps lab` 22.12 13:59 UTC (собирался
+  только `lab`), новый образ `304525c046ff…`, `Created 2026-12-22T13:59:43Z`,
+  `Restarts=0`, health `{"status":"ok"}`, `/api/lab/sync/pull` без ключа 401, env
+  `LAB_MAIL_IMAP_SERVER=logic-team.pro`/`LAB_MAIL_DEFAULT_PROJECT_CODE=EML`/
+  `LAB_MAIL_ENABLED=true` сохранены, в бинаре есть `planIngestBatch`. После 1–2
+  циклов: `email ingest: enabled, polling logic-team.pro every 2m0s,
+  folders=[LPITrack]`, вход в Dovecot успешен, ошибок нет, курсор
+  `LPITrack | uid_validity=1796665040 | last_uid=0`. Версия плагина не поднималась.
+
+**Текущее состояние IMAP (22.12 ~14:00 UTC).**
+- Хост `logic-team.pro` в `.env` исправлен 13:51 UTC (до этого UI сохранил
+  `mail.logic-team.pro`, сертификат выписан на `logic-team.pro` — был TLS-fail).
+- Пароль `fire-lab@logic-team.pro` применён через UI/secret-applier 13:44 UTC
+  (новый хэш в `.env` и контейнере совпадает), `doveadm auth test` — `auth
+  succeeded`, IMAP-вход из контейнера проходит (Dovecot: `Login`, TLS).
+- Папка `LPITrack` — верхнего уровня, пуста (`messages=0`, `uidnext=1`,
+  `uidvalidity=1796665040`); писем за 07.12–22.12 в ящике нет (в `INBOX` одно
+  старое письмо от 07.12 19:00 UTC). Доставка/фильтр `lpi@tracker.tn.ru → LPITrack`
+  настраивается владельцем почты; `email_ingest_processed` — 670 (max 19.11),
+  новых почтовых заявок после 07.12 нет. Первое письмо проверит приём end-to-end.
+
 ### 2026-12-22 (вечер) — проверка Telegram failed-10 и `/api/lab/dashboard` (только чтение/доки, код не менялся)
 
 - **Telegram:** `telegram_notify_outbox` на 22.12: `sent` 185, `superseded` 11,
