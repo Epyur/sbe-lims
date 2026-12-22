@@ -466,6 +466,7 @@ func TestMatchPhotoFields(t *testing.T) {
 func TestLegacyTypeForFolder(t *testing.T) {
 	cases := map[string]string{
 		"LPITrack": "application",
+		"INBOX":    "application",
 		"Comb":     "result",
 		"Flam":     "result",
 		"FlamProp": "result",
@@ -501,6 +502,21 @@ func TestLegacyMethodKeyFromAimIndicator(t *testing.T) {
 	}
 }
 
+// Письмо без JSON заявки в теле (служебное письмо INBOX или почта от других
+// корреспондентов) должно пропускаться: не error, не заявка, не pending.
+func TestClassifyIngestMessageSkipsNonJSON(t *testing.T) {
+	typ, payload, errText := classifyIngestMessage("INBOX", "SBE mailbox check\nэто служебное письмо, не заявка")
+	if typ != "skipped" || payload != nil || errText != "" {
+		t.Fatalf("non-JSON: typ=%q payload=%v errText=%q, want skipped/nil/empty", typ, payload, errText)
+	}
+	// Легаси-заявка в INBOX (без поля type) — application, метод из aim_indicator.
+	legacy := `{"ID":"LPIZAYAVKINAPRO-999","aim_indicator":"Группа горючести"}`
+	typ, payload, errText = classifyIngestMessage("INBOX", legacy)
+	if typ != "application" || errText != "" || payload["method"] != "method1" {
+		t.Fatalf("legacy INBOX: typ=%q errText=%q method=%v, want application/empty/method1", typ, errText, payload["method"])
+	}
+}
+
 // pendingRowDecision - что делать с ожидающей результат записью, когда заявки
 // с её external_id ещё нет. Отдельная чистая функция, чтобы поведение после
 // порога попыток было видно в одном месте и проверялось без БД.
@@ -526,12 +542,12 @@ func TestPendingRowDecisionKeepsYoungAndMovesOldToArchive(t *testing.T) {
 	}
 }
 
-// Воркер опрашивает ровно одну папку: результаты по почте больше не принимаются
-// (2026-11-19). Это поведенческий тест — если кто-то вернёт папки обратно, цикл
-// снова начнёт упираться в предел IMAP-сессии, и упасть должно здесь, а не в проде.
-func TestEmailIngestPollsOnlyLPITrack(t *testing.T) {
-	if len(emailIngestFolders) != 1 || emailIngestFolders[0] != "LPITrack" {
-		t.Fatalf("emailIngestFolders = %v, want [LPITrack]", emailIngestFolders)
+// Воркер опрашивает ровно одну папку — INBOX: ящик fire-lab ограничен по
+// настройкам (папок/фильтров нет), вся почта по умолчанию приходит в INBOX.
+// Поведенческий тест: если кто-то вернёт папки обратно, упасть должно здесь.
+func TestEmailIngestPollsOnlyInbox(t *testing.T) {
+	if len(emailIngestFolders) != 1 || emailIngestFolders[0] != "INBOX" {
+		t.Fatalf("emailIngestFolders = %v, want [INBOX]", emailIngestFolders)
 	}
 }
 

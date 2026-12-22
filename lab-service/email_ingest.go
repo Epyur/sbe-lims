@@ -39,10 +39,12 @@ import (
 // восстановления через `fetch-mail` (mail_fetch_by_id.go).
 
 // emailIngestFolders — единственная папка, которую опрашивает воркер.
+// Ящик fire-lab@logic-team.pro ограничен по настройкам (папок/фильтров нет),
+// вся почта по умолчанию приходит в INBOX — его и опрашиваем (2026-12-22).
 // Каждая лишняя папка — это ещё один полный ENVELOPE-обход на цикл; на
 // четырёх папках цикл не укладывался в жизнь IMAP-сессии (Яндекс рвёт её
 // примерно через 2 минуты), и папки в конце списка не разбирались вовсе.
-var emailIngestFolders = []string{"LPITrack"}
+var emailIngestFolders = []string{"INBOX"}
 
 // emailIngestBatchSize — сколько UID папки разбирает один цикл. Пачка нужна не
 // ради экономии трафика, а чтобы новый цикл не повторял ENVELOPE всей папки:
@@ -63,10 +65,11 @@ var legacyFolderMethodKey = map[string]string{
 }
 
 // legacyTypeForFolder — папка → тип письма для легаси-формата без поля "type"
-// (LPITrack всегда заявки, остальные три — всегда результаты своего метода,
-// см. legacyFolderMethodKey).
+// (LPITrack и INBOX — всегда заявки: в ограниченном ящике fire-lab вся почта
+// приходит в INBOX; остальные три — всегда результаты своего метода, см.
+// legacyFolderMethodKey).
 func legacyTypeForFolder(folder string) string {
-	if folder == "LPITrack" {
+	if folder == "LPITrack" || folder == "INBOX" {
 		return "application"
 	}
 	return "result"
@@ -90,6 +93,41 @@ func legacyMethodKeyFromAimIndicator(aimIndicator string) string {
 	default:
 		return ""
 	}
+}
+
+// classifyIngestMessage — разбор текста письма и выбор ветки обработки.
+// Чистая функция (без IMAP/БД), чтобы пропуск писем без JSON заявки
+// проверялся тестом. Письмо без JSON заявки в теле (служебное письмо или
+// почта от других корреспондентов) — typ="skipped", без ошибки: processMessage
+// фиксирует пропуск в email_ingest_processed (email_type=skipped, error пустой),
+// поэтому курсор уходит вперёд и письмо не перечитывается каждый цикл.
+func classifyIngestMessage(folder, text string) (typ string, payload map[string]any, errText string) {
+	payload, ok := extractJSON(text)
+	if !ok {
+		return "skipped", nil, ""
+	}
+	typ, _ = payload["type"].(string)
+	// Легаси-формат без поля "type" (2026-08-29, прямое подтверждение
+	// пользователя): служебные атрибуты (type/method) появились только в этом
+	// году, с началом работы над новой версией — ДО этого тип письма и метод
+	// определялись ИСКЛЮЧИТЕЛЬНО папкой (LPITrack/INBOX — всегда заявки, Comb —
+	// всегда результаты ГГ, Flam — всегда результаты ГВ, FlamProp — всегда
+	// результаты РП), НЕ комбинированный формат "заявка+результат в одном
+	// письме" (такого никогда не было). folder — авторитетный источник и типа,
+	// и метода для этой ветки; readable "method" из самого письма для
+	// легаси-заявок обычно отсутствует вовсе — извлекается из aim_indicator
+	// (свободный текст, но всегда содержит одно из трёх названий групп).
+	if typ == "" {
+		typ = legacyTypeForFolder(folder)
+		if typ == "result" {
+			payload["method"] = legacyFolderMethodKey[folder]
+		} else if _, hasMethod := payload["method"]; !hasMethod {
+			if key := legacyMethodKeyFromAimIndicator(stringField(payload, "aim_indicator")); key != "" {
+				payload["method"] = key
+			}
+		}
+	}
+	return typ, payload, ""
 }
 
 // resultMetaFields — поля письма-результата, не относящиеся к values серии
@@ -599,31 +637,15 @@ func (s *Server) processMessage(ctx context.Context, folder string, cfg *emailIn
 		s.recordProcessed(ctx, dedupKey, folder, "error", nil, 0, "extract text: "+err.Error())
 		return
 	}
-	payload, ok := extractJSON(text)
-	if !ok {
-		s.recordProcessed(ctx, dedupKey, folder, "error", nil, 0, "no JSON object found in body")
+	typ, payload, parseErr := classifyIngestMessage(folder, text)
+	if parseErr != "" {
+		s.recordProcessed(ctx, dedupKey, folder, "error", payload, 0, parseErr)
 		return
 	}
-	typ, _ := payload["type"].(string)
-	// Легаси-формат без поля "type" (2026-08-29, прямое подтверждение
-	// пользователя): служебные атрибуты (type/method) появились только в этом
-	// году, с началом работы над новой версией — ДО этого тип письма и метод
-	// определялись ИСКЛЮЧИТЕЛЬНО папкой (LPITrack — всегда заявки, Comb —
-	// всегда результаты ГГ, Flam — всегда результаты ГВ, FlamProp — всегда
-	// результаты РП), НЕ комбинированный формат "заявка+результат в одном
-	// письме" (такого никогда не было). folder — авторитетный источник и типа,
-	// и метода для этой ветки; readable "method" из самого письма для
-	// легаси-заявок обычно отсутствует вовсе — извлекается из aim_indicator
-	// (свободный текст, но всегда содержит одно из трёх названий групп).
-	if typ == "" {
-		typ = legacyTypeForFolder(folder)
-		if typ == "result" {
-			payload["method"] = legacyFolderMethodKey[folder]
-		} else if _, hasMethod := payload["method"]; !hasMethod {
-			if key := legacyMethodKeyFromAimIndicator(stringField(payload, "aim_indicator")); key != "" {
-				payload["method"] = key
-			}
-		}
+	if typ == "skipped" {
+		log.Printf("email ingest: %s: uid=%d пропущено (нет JSON заявки в теле)", folder, msg.Uid)
+		s.recordProcessed(ctx, dedupKey, folder, "skipped", nil, 0, "")
+		return
 	}
 	switch typ {
 	case "application":
