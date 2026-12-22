@@ -155,8 +155,8 @@ export class LimsSettingsTab extends PluginSettingTab {
 
       new Setting(container)
         .setName('IMAP-сервер')
-        .setDesc('Например: imap.yandex.ru:993')
-        .addText(t => t.setPlaceholder('imap.yandex.ru:993').onChange(v => { imapServer = v.trim(); }));
+        .setDesc('Например: logic-team.pro. Порт 993 добавляется автоматически, вводить его не нужно.')
+        .addText(t => t.setPlaceholder('logic-team.pro').onChange(v => { imapServer = v.trim(); }));
 
       new Setting(container)
         .setName('Логин почты')
